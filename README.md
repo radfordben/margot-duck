@@ -1,9 +1,14 @@
-# Microduck Lab 🦆: RL experimentation on your Mac
+# margot-duck 🦆: Telos's personal MicroDuck RL lab
 
 Train reinforcement-learning policies for the
 [Microduck](https://pollen-robotics.com/microduck), Pollen Robotics'
 open-source ~25 cm bipedal robot, **on an ordinary Apple Silicon Mac with no
 CUDA GPU**. Watch every policy walk, learn, and backflip live in your browser.
+
+This is **margot-duck** — Telos's personal lab fork, adapted from
+[jonathanhawkins/microduck-lab](https://github.com/jonathanhawkins/microduck-lab)
+(Apache-2.0). Same local CPU prototyping loop, same 61-obs / 14-action
+deployment contract. **Not affiliated with Pollen Robotics.**
 
 ![The duck lab viewer: nine ducks running live, mid-backflip and mid-headstand](docs/media/viewer.png)
 
@@ -19,8 +24,26 @@ and new tricks, built on the same MJCF robot model, the same 61-obs /
 here ports straight to the official stack for the final sim2real run, and the
 ONNX you export is drop-in compatible with the official tooling.
 
-**Not affiliated with Pollen Robotics.** Two of their repos are used as
-side-by-side checkouts (see setup).
+Two upstream Pollen repos are used as side-by-side checkouts (see setup).
+Inspired by [jonathanhawkins/microduck-lab](https://github.com/jonathanhawkins/microduck-lab);
+Apache-2.0; not affiliated with or endorsed by Pollen Robotics.
+
+## Before Christmas
+
+Goal: have a walking (and teachable) brain ready when the physical Microduck
+arrives.
+
+1. **Prototype here (Mac/CPU)** — reward design, curricula, and tricks in
+   `microduck_local/` + the browser viewer. Fast loops; no CUDA required.
+2. **Port / retrain on GPU** — move a behavior that works here into
+   [pollen-robotics/microduck_rl](https://github.com/pollen-robotics/microduck_rl)
+   (mjlab + MuJoCo Warp) for the real sim2real recipe. See
+   [docs/SIM2REAL.md](docs/SIM2REAL.md).
+3. **Deploy via the microduck runtime** — export ONNX with the obs normalizer
+   baked in, then load with `robotctl` / the onboard stack when the robot
+   arrives.
+
+Track day-to-day steps in [docs/CHECKLIST.md](docs/CHECKLIST.md).
 
 ## What's in the box
 
@@ -65,7 +88,7 @@ Prereqs: macOS on Apple Silicon (Linux works too), [uv](https://docs.astral.sh/u
 Node 20+, ~3 GB of disk for the checkouts and models.
 
 ```bash
-git clone https://github.com/jonathanhawkins/microduck-lab && cd microduck-lab
+git clone https://github.com/radfordben/margot-duck && cd margot-duck
 ./scripts/setup.sh    # upstream clones at the pinned shas, the shipped policies
                       # from the Hub, uv sync, npm install, a smoke test
 
@@ -256,5 +279,7 @@ cloud CPU and every open question on it wants a real machine.
 
 ## License
 
-Apache-2.0 (same as the upstream Microduck repos). Not affiliated with or
-endorsed by Pollen Robotics; "Microduck" is their project.
+Apache-2.0 (same as the upstream Microduck repos and
+[jonathanhawkins/microduck-lab](https://github.com/jonathanhawkins/microduck-lab)).
+See [NOTICE](NOTICE) for attribution. Not affiliated with or endorsed by
+Pollen Robotics; "Microduck" is their project.

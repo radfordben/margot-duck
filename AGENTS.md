@@ -1,4 +1,7 @@
-# Microduck local-training workspace
+# margot-duck — Microduck local-training workspace
+
+Personal lab adapted from [jonathanhawkins/microduck-lab](https://github.com/jonathanhawkins/microduck-lab)
+(Apache-2.0). Not affiliated with Pollen Robotics.
 
 This repo is a community harness for training and watching RL policies for the
 [Microduck](https://pollen-robotics.com/microduck) — Pollen Robotics' ~25 cm,
@@ -22,13 +25,13 @@ shipped policies from the Hub, `uv sync`, `npm install`, a smoke test) on a
 Mac or Linux:
 
 ```bash
-git clone <this repo> microduck-workspace && cd microduck-workspace && ./scripts/setup.sh
+git clone <this repo> margot-duck && cd margot-duck && ./scripts/setup.sh
 ```
 
 By hand:
 
 ```bash
-git clone <this repo> microduck-workspace && cd microduck-workspace
+git clone <this repo> margot-duck && cd margot-duck
 git clone https://github.com/pollen-robotics/microduck
 git clone https://github.com/pollen-robotics/microduck_rl
 # The contract, golden-bit and symmetry tests are measured against specific

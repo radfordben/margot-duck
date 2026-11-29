@@ -105,10 +105,14 @@
       <span>🦆 Margot Duck Studio</span>
       <span class="badge">BAM M6 XL330 · 61D→14D · 50 Hz</span>
     </div>
-    <div class="status-pill" id="conn-status">● Connecting…</div>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button id="tab-sim" class="primary" style="width:auto;padding:5px 12px;">3D Live Sim</button>
+      <button id="tab-train" style="width:auto;padding:5px 12px;">Training Progress</button>
+      <div class="status-pill" id="conn-status">● Connecting…</div>
+    </div>
   </header>
 
-  <main>
+  <main id="view-sim">
     <!-- Left controls -->
     <aside>
       <div class="card">
@@ -185,6 +189,26 @@
       </div>
     </aside>
   </main>
+
+  <section id="view-train" style="display:none;padding:18px;overflow-y:auto;height:100%;">
+    <div style="max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:14px;">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <select id="train-run-select" style="max-width:340px;"></select>
+        <button id="btn-refresh-runs" style="width:auto;">Refresh Runs</button>
+        <span id="train-run-summary" style="font-size:12px;color:var(--muted);"></span>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px;">
+        <div class="card"><h3>Episode Return</h3><svg id="tr-rew" viewBox="0 0 460 180" style="width:100%;height:180px;"></svg></div>
+        <div class="card"><h3>Episode Length (steps)</h3><svg id="tr-len" viewBox="0 0 460 180" style="width:100%;height:180px;"></svg></div>
+        <div class="card"><h3>Mean Trunk Tilt (deg)</h3><svg id="tr-tilt" viewBox="0 0 460 180" style="width:100%;height:180px;"></svg></div>
+        <div class="card"><h3>Policy Std (deg)</h3><svg id="tr-std" viewBox="0 0 460 180" style="width:100%;height:180px;"></svg></div>
+      </div>
+      <div class="card">
+        <h3>Final Reward &amp; Penalty Breakdown</h3>
+        <div id="tr-terms" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;font-family:ui-monospace,monospace;font-size:12px;"></div>
+      </div>
+    </div>
+  </section>
 
   <script type="module">
     import * as THREE from "https://esm.sh/three@0.169.0";
@@ -381,6 +405,76 @@
       camera.updateProjectionMatrix();
       renderer.setSize(viewport.clientWidth, viewport.clientHeight);
     });
+
+    function drawSimpleLine(svgId, pts, color) {
+      const svg = document.getElementById(svgId);
+      const valid = pts.filter((p) => p.y !== null && Number.isFinite(p.y));
+      if (!valid.length) {
+        svg.innerHTML = `<text x="50%" y="50%" text-anchor="middle" fill="#8b9bb8" font-size="12">No points yet</text>`;
+        return;
+      }
+      const W = 460, H = 180, pad = { l: 48, r: 12, t: 10, b: 24 };
+      const xMin = Math.min(...valid.map((p) => p.x)), xMax = Math.max(xMin + 1, ...valid.map((p) => p.x));
+      let yMin = Math.min(...valid.map((p) => p.y)), yMax = Math.max(...valid.map((p) => p.y));
+      if (Math.abs(yMax - yMin) < 1e-6) { yMin -= 1; yMax += 1; }
+      const sx = (x) => pad.l + ((x - xMin) / (xMax - xMin)) * (W - pad.l - pad.r);
+      const sy = (y) => H - pad.b - ((y - yMin) / (yMax - yMin)) * (H - pad.t - pad.b);
+      const d = valid.map((p, i) => `${i === 0 ? "M" : "L"}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(" ");
+      svg.innerHTML =
+        `<line x1="${pad.l}" y1="${sy(yMin)}" x2="${W - pad.r}" y2="${sy(yMin)}" stroke="#232d42"/>` +
+        `<line x1="${pad.l}" y1="${sy(yMax)}" x2="${W - pad.r}" y2="${sy(yMax)}" stroke="#232d42"/>` +
+        `<text x="${pad.l - 5}" y="${sy(yMax) + 4}" text-anchor="end" fill="#8b9bb8" font-size="10">${yMax.toFixed(1)}</text>` +
+        `<text x="${pad.l - 5}" y="${sy(yMin) + 4}" text-anchor="end" fill="#8b9bb8" font-size="10">${yMin.toFixed(1)}</text>` +
+        `<text x="${W - pad.r}" y="${H - 6}" text-anchor="end" fill="#8b9bb8" font-size="10">${(xMax / 1000).toFixed(0)}k steps</text>` +
+        `<path d="${d}" fill="none" stroke="${color}" stroke-width="2.2"/>`;
+    }
+
+    async function loadTrainingRunMetrics(runName) {
+      if (!runName) return;
+      const rows = await (await fetch(`/api/runs/${encodeURIComponent(runName)}/metrics`)).json();
+      drawSimpleLine("tr-rew", rows.map((r) => ({ x: r.step, y: r.ep_rew_mean })), "#34d399");
+      drawSimpleLine("tr-len", rows.map((r) => ({ x: r.step, y: r.ep_len_mean })), "#38bdf8");
+      drawSimpleLine("tr-tilt", rows.map((r) => ({ x: r.step, y: r.tilt_deg_mean })), "#f5b942");
+      drawSimpleLine("tr-std", rows.map((r) => ({ x: r.step, y: r.policy_std_deg })), "#f472b6");
+      const last = rows[rows.length - 1] || {};
+      const termsEl = document.getElementById("tr-terms");
+      termsEl.innerHTML = Object.entries(last.terms || {})
+        .map(([k, v]) => `<div class="skill-item"><b>${k}</b><div>${Number(v).toFixed(4)}</div></div>`)
+        .join("");
+    }
+
+    async function refreshTrainingRuns() {
+      const runs = await (await fetch("/api/runs")).json();
+      const sel = document.getElementById("train-run-select");
+      const prev = sel.value;
+      sel.innerHTML = runs.map((r) => `<option value="${r.run_name}">${r.run_name} (${r.skill} · ${r.status})</option>`).join("");
+      if (prev && runs.some((r) => r.run_name === prev)) sel.value = prev;
+      const active = runs.find((r) => r.run_name === sel.value) || runs[0];
+      if (active) {
+        document.getElementById("train-run-summary").textContent =
+          `status=${active.status} · ${active.steps_per_sec || "—"} sps · mean_rew=${active.mean_ep_reward ?? "—"}`;
+        await loadTrainingRunMetrics(active.run_name);
+      }
+    }
+
+    document.getElementById("tab-sim").onclick = () => {
+      document.getElementById("view-sim").style.display = "grid";
+      document.getElementById("view-train").style.display = "none";
+      document.getElementById("tab-sim").classList.add("primary");
+      document.getElementById("tab-train").classList.remove("primary");
+    };
+    document.getElementById("tab-train").onclick = async () => {
+      document.getElementById("view-sim").style.display = "none";
+      document.getElementById("view-train").style.display = "block";
+      document.getElementById("tab-train").classList.add("primary");
+      document.getElementById("tab-sim").classList.remove("primary");
+      await refreshTrainingRuns();
+    };
+    document.getElementById("train-run-select").onchange = (e) => loadTrainingRunMetrics(e.target.value);
+    document.getElementById("btn-refresh-runs").onclick = refreshTrainingRuns;
+    setInterval(() => {
+      if (document.getElementById("view-train").style.display === "block") refreshTrainingRuns();
+    }, 5000);
 
     await initSidebar();
     await loadSceneMeshes();

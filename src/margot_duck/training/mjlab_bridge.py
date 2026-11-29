@@ -67,26 +67,16 @@ def colab_cli_command(
     spec = get_skill(skill_name)
     tag = run_name or f"{spec.name}-colab"
     if mode == "mjlab":
-        inner = (
-            "curl -LsSf https://astral.sh/uv/install.sh | sh && "
-            "export PATH=$HOME/.local/bin:$PATH UV_HTTP_TIMEOUT=600 && "
-            "git clone --depth=1 --branch develop https://github.com/pollen-robotics/microduck_rl.git && "
-            "cd microduck_rl && uv sync && "
-            f"uv run train {spec.mjlab_task_id} "
-            f"--env.scene.num-envs {num_envs} --agent.max-iterations {max_iterations} "
-            f"--agent.logger tensorboard --agent.run-name {tag}"
+        return (
+            f"colab run --gpu {gpu} --timeout 0 scripts/colab_train.py "
+            f"--mode mjlab --task {spec.mjlab_task_id} "
+            f"--num-envs {num_envs} --max-iterations {max_iterations} --run-name {tag}"
         )
-    else:
-        bl_flag = " --backlash" if backlash else ""
-        inner = (
-            "curl -LsSf https://astral.sh/uv/install.sh | sh && "
-            "export PATH=$HOME/.local/bin:$PATH && "
-            "git clone --depth=1 https://github.com/radfordben/margot-duck.git && "
-            "cd margot-duck && ./scripts/setup.sh && uv sync --extra accel && "
-            f"uv run margot train {spec.name} --steps {local_steps} --envs 8 "
-            f"--device cuda{bl_flag} --run-name {tag}"
-        )
-    return f"colab run --gpu {gpu} -- '{inner}'"
+    bl_flag = " --backlash" if backlash else ""
+    return (
+        f"colab run --gpu {gpu} --timeout 0 scripts/colab_train.py "
+        f"--mode local --skill {spec.name} --local-steps {local_steps}{bl_flag} --run-name {tag}"
+    )
 
 
 def generate_mjlab_task_stub(skill: str | SkillSpec) -> str:

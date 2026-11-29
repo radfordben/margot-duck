@@ -1,0 +1,363 @@
+"""Unified CLI for margot-duck (`uv run margot ...`)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Literal
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from margot_duck import __version__
+from margot_duck.contract import (
+    OFFICIAL_POLICIES_DIR,
+    REPO_ROOT,
+    get_microduck_rl_dir,
+    get_robot_assets_dir,
+)
+from margot_duck.deployment.evaluator import evaluate_policy
+from margot_duck.deployment.export_onnx import export_sb3_to_onnx
+from margot_duck.deployment.publisher import package_and_publish
+from margot_duck.deployment.renderer import render_policy_rollout
+from margot_duck.hardware.robotd_client import RobotdClient, deploy_policy_ssh
+from margot_duck.machine import detect_machine
+from margot_duck.rewards.registry import list_reward_terms
+from margot_duck.skills.base import SpawnMode, get_skill, list_skills
+from margot_duck.skills.scaffold import scaffold_skill
+from margot_duck.training.mjlab_bridge import (
+    arena_commands,
+    generate_mjlab_task_stub,
+    hf_jobs_train_command,
+    isaac_lab_commands,
+)
+from margot_duck.training.ppo_trainer import TrainConfig, train_skill
+
+app = typer.Typer(
+    name="margot",
+    help="Pollen Robotics MicroDuck — local-to-sim2real RL training, evaluation, studio & hardware deploy.",
+    no_args_is_help=True,
+)
+duck_app = typer.Typer(help="Control & deploy safely to a real MicroDuck or `duck-sim` via robotd.")
+app.add_typer(duck_app, name="duck")
+
+console = Console()
+
+
+@app.command()
+def info() -> None:
+    """Show machine hardware budget, upstream MJCF status, and installed policies."""
+    facts = detect_machine()
+    rl_dir = get_microduck_rl_dir()
+    assets_ok = (get_robot_assets_dir() / "robot_walk.xml").exists()
+    backlash_ok = (get_robot_assets_dir() / "robot_walk_backlash.xml").exists()
+    official_onnx = sorted(OFFICIAL_POLICIES_DIR.glob("*.onnx")) if OFFICIAL_POLICIES_DIR.exists() else []
+    runs_dir = REPO_ROOT / "runs"
+    local_runs = sorted(runs_dir.glob("*/run_meta.json")) if runs_dir.exists() else []
+
+    t = Table(title=f"margot-duck v{__version__} — Environment Facts", show_header=False)
+    t.add_row("Machine", f"{facts.os_name} {facts.arch} · {facts.effective_cpus}/{facts.logical_cpus} CPUs · {facts.ram_gb} GB RAM")
+    t.add_row("Accelerators", f"CUDA={facts.has_cuda} ({facts.cuda_device_name or 'none'}) · MPS={facts.has_mps}")
+    t.add_row("Recommended local", f"--device {facts.recommended_device} --envs {facts.recommended_envs}")
+    t.add_row("Upstream microduck_rl", f"{rl_dir} ({'OK' if assets_ok else 'MISSING — run ./scripts/setup.sh'})")
+    t.add_row("Backlash ±1° MJCFs", "OK" if backlash_ok else "missing")
+    t.add_row("Official HF policies", f"{len(official_onnx)} ONNX files in {OFFICIAL_POLICIES_DIR}")
+    t.add_row("Registered skills", f"{len(list_skills())} skills / {len(list_reward_terms())} reward terms")
+    t.add_row("Local training runs", str(len(local_runs)))
+    console.print(t)
+
+
+@app.command()
+def skills(show_rewards: bool = typer.Option(False, "--rewards", help="Also list all reward terms")) -> None:
+    """List all registered trainable MicroDuck skills."""
+    t = Table(title="Registered MicroDuck Skills")
+    t.add_column("Skill", style="bold yellow")
+    t.add_column("Kind")
+    t.add_column("Model")
+    t.add_column("Sym")
+    t.add_column("Description")
+    for s in list_skills():
+        t.add_row(s.name, s.manifest_kind, s.model_variant, "yes" if s.use_symmetry else "no", s.description)
+    console.print(t)
+
+    if show_rewards:
+        rt = Table(title="Registered Reward & Penalty Terms")
+        rt.add_column("Name", style="bold cyan")
+        rt.add_column("Kind")
+        rt.add_column("Description")
+        for r in list_reward_terms():
+            rt.add_row(r.name, r.kind, r.description)
+        console.print(rt)
+
+
+@app.command("new-skill")
+def new_skill(
+    name: str = typer.Argument(..., help="Short snake_case skill name (e.g. spin_wave)"),
+    description: str = typer.Option("Custom MicroDuck skill", "--description", "-d"),
+    kind: Literal["episodic", "perpetual"] = typer.Option("episodic", "--kind"),
+    duration: float = typer.Option(4.0, "--duration", help="Duration in seconds for episodic skills"),
+) -> None:
+    """Scaffold a new custom MicroDuck skill module and unit test."""
+    files = scaffold_skill(name, description=description, kind=kind, duration_s=duration)
+    for f in files:
+        console.print(f"[green]Created[/green] {f}")
+
+
+@app.command()
+def train(
+    skill: str = typer.Argument(..., help="Registered skill name (see `margot skills`)"),
+    steps: int = typer.Option(200_000, "--steps", "-s", help="Total environment timesteps"),
+    envs: int | None = typer.Option(None, "--envs", "-e", help="Parallel MuJoCo workers"),
+    run_name: str = typer.Option("", "--run-name", "-n", help="Run folder name under runs/"),
+    seed: int = typer.Option(42, "--seed"),
+    backlash: bool = typer.Option(False, "--backlash", help="Train with ±1 deg gear backlash"),
+    no_bam: bool = typer.Option(False, "--no-bam", help="Use simplified XML PD instead of BAM M6"),
+    dr: str | None = typer.Option(None, "--dr", help="Override DR preset: none|light|sim2real"),
+    device: str = typer.Option("auto", "--device", help="auto|cpu|mps|cuda"),
+    lr: float = typer.Option(3e-4, "--lr"),
+    resume: Path | None = typer.Option(None, "--resume", help="Resume from existing run directory"),
+    description: str = typer.Option("", "--description", "-d"),
+) -> None:
+    """Train a MicroDuck skill locally with BAM M6 physics & auto-export ONNX."""
+    cfg = TrainConfig(
+        skill=skill,
+        run_name=run_name,
+        total_steps=steps,
+        num_envs=envs,
+        seed=seed,
+        backlash=backlash,
+        use_bam=not no_bam,
+        dr_preset=dr,
+        device=device,
+        learning_rate=lr,
+        resume_from=resume,
+        description=description,
+    )
+    console.print(f"[bold]Training skill '{skill}'[/bold] for {steps:,} steps (backlash={backlash}, bam={not no_bam})...")
+    res = train_skill(cfg)
+    console.print(
+        f"[green]Done![/green] {res.total_steps:,} steps in {res.wall_seconds:.1f}s "
+        f"({res.steps_per_sec:.0f} sps) -> [bold]{res.onnx_path}[/bold]"
+    )
+
+
+@app.command()
+def export(
+    run_dir: Path = typer.Argument(..., help="Run directory containing model.zip and vecnormalize.pkl"),
+    out: Path | None = typer.Option(None, "--out", "-o", help="Output .onnx path"),
+    task_id: str = typer.Option("MargotDuck-Custom", "--task-id"),
+) -> None:
+    """Export an SB3 run to deployable ONNX with the obs normalizer baked in."""
+    rep = export_sb3_to_onnx(run_dir, output_path=out, task_id=task_id)
+    console.print(
+        f"[green]Exported[/green] {rep.onnx_path} ({rep.size_bytes / 1024:.1f} KiB, "
+        f"normalizer_baked={rep.normalizer_baked}, max_parity_err={rep.max_abs_parity_err:.2e})"
+    )
+
+
+@app.command("eval")
+def eval_cmd(
+    onnx_path: Path = typer.Argument(..., help="Path to 61D->14D .onnx policy"),
+    suite: Literal["quick", "full"] = typer.Option("quick", "--suite", help="quick or full safety battery"),
+    no_backlash: bool = typer.Option(False, "--no-backlash"),
+    out: Path | None = typer.Option(None, "--out", "-o", help="Write eval_report.json"),
+) -> None:
+    """Run BAM M6 hardware-readiness & sim2real safety gates on any ONNX policy."""
+    report = evaluate_policy(
+        onnx_path, suite=suite, include_backlash=not no_backlash, out_json=out
+    )
+    color = {"PASS": "green", "WARN": "yellow", "FAIL": "red"}[report.verdict]
+    console.print(f"\n[bold {color}]Verdict: {report.verdict}[/bold {color}] — {onnx_path}")
+
+    t = Table(title=f"BAM M6 Safety Evaluation ({suite})")
+    t.add_column("Scenario")
+    t.add_column("Survived")
+    t.add_column("z (m)")
+    t.add_column("max tilt")
+    t.add_column("mean vx")
+    t.add_column("vel RMSE")
+    t.add_column("peak tau")
+    t.add_column("peak |az|")
+    for s in report.scenarios:
+        t.add_row(
+            s["name"],
+            "[green]YES[/green]" if s["survived"] else f"[red]NO ({s['survival_s']}s)[/red]",
+            f"{s['mean_trunk_z']:.3f}",
+            f"{s['max_tilt_deg']:.1f}°",
+            f"{s['mean_vx']:+.2f}",
+            f"{s['vel_tracking_rmse']:.3f}",
+            f"{s['peak_torque_nm']:.2f} Nm",
+            f"{s['peak_impact_az']:.1f}",
+        )
+    console.print(t)
+    if report.safety_gates["notes"]:
+        for note in report.safety_gates["notes"]:
+            console.print(f"[yellow]! {note}[/yellow]")
+    if out:
+        console.print(f"Saved report -> {out}")
+
+
+@app.command()
+def render(
+    onnx_path: Path = typer.Argument(..., help="Path to .onnx policy"),
+    out: Path = typer.Option(Path("renders/latest"), "--out", "-o"),
+    seconds: float = typer.Option(4.0, "--seconds"),
+    vx: float = typer.Option(0.25, "--vx"),
+    vy: float = typer.Option(0.0, "--vy"),
+    vyaw: float = typer.Option(0.0, "--vyaw"),
+    backlash: bool = typer.Option(False, "--backlash"),
+    spawn: SpawnMode = typer.Option("standing", "--spawn"),
+) -> None:
+    """Render headless MP4 video (`media/preview.mp4`) + captioned contact sheet PNG."""
+    res = render_policy_rollout(
+        onnx_path,
+        out,
+        seconds=seconds,
+        twist_cmd=(vx, vy, vyaw),
+        backlash=backlash,
+        forced_spawn=spawn,
+    )
+    console.print(
+        f"[green]Rendered[/green] {res.frames_rendered} frames (survived={res.survived}, {res.survival_s}s)\n"
+        f"  Video:         {res.video_path}\n"
+        f"  Contact sheet: {res.contact_sheet_path}"
+    )
+
+
+@app.command()
+def publish(
+    onnx_path: Path = typer.Argument(..., help="Path to validated .onnx policy"),
+    name: str = typer.Option(..., "--name", help="Bare skill name (e.g. polite-bow)"),
+    kind: Literal["episodic", "perpetual"] = typer.Option("episodic", "--kind"),
+    description: str = typer.Option(..., "--description", "-d"),
+    bundle_dir: Path = typer.Option(Path("exports/bundle"), "--out", "-o"),
+    duration: float | None = typer.Option(None, "--duration"),
+    unwind: float | None = typer.Option(None, "--unwind"),
+    entry_pose: Literal["standing", "seated"] = typer.Option("standing", "--entry-pose"),
+    slot: str | None = typer.Option(None, "--slot"),
+    preview: Path | None = typer.Option(None, "--preview"),
+    repo: str | None = typer.Option(None, "--repo", help="HF Hub repo id: user/microduck-skill"),
+    push: bool = typer.Option(False, "--push", help="Upload packaged bundle to Hugging Face Hub"),
+    public: bool = typer.Option(False, "--public", help="Make HF repo public (required for Arena)"),
+) -> None:
+    """Package a Schema-2 MicroDuck bundle and optionally publish to Hugging Face Hub."""
+    res = package_and_publish(
+        onnx_path,
+        bundle_dir,
+        name=name,
+        kind=kind,
+        description=description,
+        duration_s=duration,
+        unwind_s=unwind,
+        entry_pose=entry_pose,
+        slot=slot,
+        preview_mp4=preview,
+        repo_id=repo,
+        push=push,
+        private=not public,
+    )
+    console.print(f"[green]Packaged bundle[/green] -> {res.bundle_dir}")
+    console.print(f"  Manifest: {res.manifest_path}")
+    console.print(f"  README:   {res.readme_path}")
+    if res.hub_url:
+        console.print(f"  Hub URL:  [bold]{res.hub_url}[/bold]")
+
+
+@app.command()
+def mjlab(
+    skill: str = typer.Argument("walk", help="Skill to promote to GPU sim2real"),
+    flavor: str = typer.Option("l4x1", "--flavor", help="HF Jobs GPU flavor: l4x1|a10g-large|a100-large"),
+    write_stub: Path | None = typer.Option(None, "--write-stub", help="Write mjlab task cfg stub"),
+    show_arena: bool = typer.Option(False, "--arena", help="Show Microduck Arena challenge commands"),
+    show_isaac: bool = typer.Option(False, "--isaac", help="Show NVIDIA Isaac Lab 3.0 commands"),
+) -> None:
+    """Print GPU / Hugging Face Jobs / Microduck Arena / Isaac Lab 3.0 sim2real commands."""
+    spec = get_skill(skill)
+    console.print(f"[bold]GPU Sim2Real Promotion for '{spec.name}' ({spec.mjlab_task_id})[/bold]\n")
+    console.print("[cyan]# Hugging Face Managed GPU (--hf-jobs):[/cyan]")
+    console.print(hf_jobs_train_command(skill, flavor=flavor, use_hf_jobs=True))
+    console.print("\n[cyan]# Local NVIDIA CUDA GPU:[/cyan]")
+    console.print(hf_jobs_train_command(skill, use_hf_jobs=False))
+
+    if write_stub is not None:
+        write_stub.parent.mkdir(parents=True, exist_ok=True)
+        write_stub.write_text(generate_mjlab_task_stub(spec))
+        console.print(f"\n[green]Wrote mjlab task stub[/green] -> {write_stub}")
+
+    if show_arena:
+        console.print("\n[bold]Microduck Arena Challenges:[/bold]")
+        for slug, cmds in arena_commands().items():
+            console.print(f"  [yellow]{slug}[/yellow] ({cmds['description']}): {cmds['workshop']}")
+
+    if show_isaac:
+        console.print("\n[bold]NVIDIA Isaac Lab 3.0 + Newton Cookbooks:[/bold]")
+        for k, cmd in isaac_lab_commands().items():
+            console.print(f"  [yellow]{k}[/yellow]:\n    {cmd}")
+
+
+@app.command()
+def studio(
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8765, "--port", "-p"),
+    policy: Path | None = typer.Option(None, "--policy", help="Initial ONNX policy to load"),
+    backlash: bool = typer.Option(False, "--backlash"),
+) -> None:
+    """Launch the interactive 3D Web Studio (Three.js + BAM M6 + 8x8 ToF telemetry)."""
+    from margot_duck.studio.server import run_studio
+
+    console.print(f"[bold green]Starting Margot Duck Studio[/bold green] at http://{host}:{port}")
+    run_studio(host=host, port=port, initial_policy=policy, backlash=backlash)
+
+
+# ---------------------------------------------------------------------------
+# `margot duck` subcommands for real hardware & `duck-sim`
+# ---------------------------------------------------------------------------
+
+
+@duck_app.command("health")
+def duck_health(socket_path: Path | None = typer.Option(None, "--socket")) -> None:
+    """Query robotd health over Unix socket."""
+    res = RobotdClient(socket_path).health()
+    console.print_json(json.dumps(res))
+
+
+@duck_app.command("stand")
+def duck_stand(socket_path: Path | None = typer.Option(None, "--socket")) -> None:
+    """Command the duck into standing/walk mode."""
+    console.print(RobotdClient(socket_path).stand())
+
+
+@duck_app.command("walk")
+def duck_walk(
+    vx: float = typer.Option(0.15, "--vx"),
+    vy: float = typer.Option(0.0, "--vy"),
+    vyaw: float = typer.Option(0.0, "--vyaw"),
+    socket_path: Path | None = typer.Option(None, "--socket"),
+) -> None:
+    """Send a safety-enveloped velocity intent to robotd."""
+    console.print(RobotdClient(socket_path).set_velocity(vx=vx, vy=vy, vyaw=vyaw))
+
+
+@duck_app.command("stop")
+def duck_stop(socket_path: Path | None = typer.Option(None, "--socket")) -> None:
+    """Zero velocity intent immediately."""
+    console.print(RobotdClient(socket_path).stop())
+
+
+@duck_app.command("deploy")
+def duck_deploy(
+    onnx_path: Path = typer.Argument(..., help="Validated local policy.onnx"),
+    host: str = typer.Option(..., "--host", help="Robot hostname or IP (e.g. microduck.local)"),
+    slot: str = typer.Option("walk", "--slot", help="Target slot: walk|stand|sitstand|roulade|..."),
+    user: str = typer.Option("microduck", "--user"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+) -> None:
+    """Validate locally, scp to real MicroDuck, load slot, and verify health."""
+    res = deploy_policy_ssh(onnx_path, host=host, slot=slot, user=user, dry_run=dry_run)
+    console.print(res.output)
+    console.print(f"[cyan]Rollback command:[/cyan] {res.rollback_cmd}")
+
+
+if __name__ == "__main__":
+    app()

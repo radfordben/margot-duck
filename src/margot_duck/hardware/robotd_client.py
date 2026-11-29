@@ -1,0 +1,198 @@
+"""Safe JSON-RPC client for MicroDuck's `robotd` daemon (real hardware or `duck-sim`).
+
+Talks over Unix domain sockets:
+  - Real MicroDuck (over SSH or onboard): `/run/robotd.sock`
+  - Official simulator (`scripts/duck-sim`): `~/.cache/duck-sim/duck.sock`
+
+Safety invariants:
+  1. Intents ONLY — never touches the Dynamixel bus directly (`robotd` owns safety clamps,
+     fall->limp reflex, battery cutoff, and deadman timeout).
+  2. Strict velocity-envelope validation (`vx` in ±0.4 m/s, `vy` in ±0.3 m/s, `vyaw` in ±1.0 rad/s)
+     before transmitting, because `robotd` does not clamp out-of-distribution speeds.
+  3. SSH policy deployment ALWAYS runs the local ONNX contract gate before copying to the duck
+     and prints the exact one-command rollback (`sudo robotctl policy reset <slot>`).
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from margot_duck.contract import ANG_VEL_Z_RANGE, LIN_VEL_X_RANGE, LIN_VEL_Y_RANGE
+from margot_duck.deployment.manifest import VALID_SLOTS, validate_onnx_policy
+
+DEFAULT_ROBOTD_SOCK = Path("/run/robotd.sock")
+DEFAULT_SIM_SOCK = Path.home() / ".cache" / "duck-sim" / "duck.sock"
+
+
+class SafetyEnvelopeError(ValueError):
+    """Raised when a commanded velocity exceeds MicroDuck's trained operating envelope."""
+
+
+def validate_velocity_envelope(vx: float, vy: float, vyaw: float) -> None:
+    if not (LIN_VEL_X_RANGE[0] <= vx <= LIN_VEL_X_RANGE[1]):
+        raise SafetyEnvelopeError(
+            f"vx={vx:+.3f} m/s outside safe envelope {LIN_VEL_X_RANGE}"
+        )
+    if not (LIN_VEL_Y_RANGE[0] <= vy <= LIN_VEL_Y_RANGE[1]):
+        raise SafetyEnvelopeError(
+            f"vy={vy:+.3f} m/s outside safe envelope {LIN_VEL_Y_RANGE}"
+        )
+    if not (ANG_VEL_Z_RANGE[0] <= vyaw <= ANG_VEL_Z_RANGE[1]):
+        raise SafetyEnvelopeError(
+            f"vyaw={vyaw:+.3f} rad/s outside safe envelope {ANG_VEL_Z_RANGE}"
+        )
+
+
+@dataclass
+class DeployResult:
+    remote_path: str
+    slot: str
+    loaded: bool
+    rollback_cmd: str
+    output: str
+
+
+class RobotdClient:
+    """Line-delimited JSON-RPC 2.0 client for MicroDuck's `robotd` Unix socket."""
+
+    def __init__(self, socket_path: Path | None = None, timeout_s: float = 3.0) -> None:
+        if socket_path is not None:
+            self.socket_path = Path(socket_path)
+        elif DEFAULT_ROBOTD_SOCK.exists():
+            self.socket_path = DEFAULT_ROBOTD_SOCK
+        else:
+            self.socket_path = DEFAULT_SIM_SOCK
+        self.timeout_s = float(timeout_s)
+        self._req_id = 0
+
+    def call(self, method: str, params: dict[str, Any] | None = None) -> Any:
+        self._req_id += 1
+        payload = {
+            "jsonrpc": "2.0",
+            "id": self._req_id,
+            "method": method,
+            "params": params or {},
+        }
+        wire = (json.dumps(payload) + "\n").encode("utf-8")
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(self.timeout_s)
+            sock.connect(str(self.socket_path))
+            sock.sendall(wire)
+            chunks: list[bytes] = []
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                if b"\n" in chunk:
+                    break
+
+        raw = b"".join(chunks).decode("utf-8").strip()
+        if not raw:
+            raise RuntimeError(f"Empty response from robotd for method '{method}'")
+        resp = json.loads(raw.splitlines()[0])
+        if "error" in resp and resp["error"] is not None:
+            raise RuntimeError(f"robotd RPC error for '{method}': {resp['error']}")
+        return resp.get("result")
+
+    def health(self) -> Any:
+        return self.call("robot.health")
+
+    def state(self) -> Any:
+        return self.call("robot.state")
+
+    def stand(self) -> Any:
+        return self.call("robot.setMode", {"mode": "walk"})
+
+    def set_velocity(self, vx: float = 0.0, vy: float = 0.0, vyaw: float = 0.0) -> Any:
+        validate_velocity_envelope(vx, vy, vyaw)
+        return self.call(
+            "robot.setIntent",
+            {"vx": float(vx), "vy": float(vy), "vyaw": float(vyaw)},
+        )
+
+    def set_head(
+        self,
+        neck_pitch: float = 0.0,
+        head_pitch: float = 0.0,
+        head_yaw: float = 0.0,
+        head_roll: float = 0.0,
+    ) -> Any:
+        return self.call(
+            "robot.setHead",
+            {
+                "neck_pitch": float(neck_pitch),
+                "head_pitch": float(head_pitch),
+                "head_yaw": float(head_yaw),
+                "head_roll": float(head_roll),
+            },
+        )
+
+    def trigger_skill(self, skill_name: str) -> Any:
+        return self.call("robot.runSkill", {"name": skill_name})
+
+    def stop(self) -> Any:
+        return self.call("robot.setIntent", {"vx": 0.0, "vy": 0.0, "vyaw": 0.0})
+
+
+def deploy_policy_ssh(
+    onnx_path: Path,
+    host: str,
+    *,
+    slot: str = "walk",
+    user: str = "microduck",
+    dry_run: bool = False,
+) -> DeployResult:
+    """Validate an ONNX policy locally, copy via scp, and load into a real MicroDuck slot."""
+    if slot not in VALID_SLOTS:
+        raise ValueError(f"Invalid slot {slot!r}; choose from {VALID_SLOTS}")
+
+    check = validate_onnx_policy(Path(onnx_path))
+    if not check.passed:
+        raise ValueError(f"Refusing to deploy invalid ONNX: {'; '.join(check.errors)}")
+
+    remote_path = f"/home/{user}/{Path(onnx_path).name}"
+    rollback_cmd = f"ssh {user}@{host} 'sudo robotctl policy reset {slot}'"
+
+    if dry_run:
+        return DeployResult(
+            remote_path=remote_path,
+            slot=slot,
+            loaded=False,
+            rollback_cmd=rollback_cmd,
+            output=(
+                f"[DRY RUN] Would run:\n"
+                f"  scp {onnx_path} {user}@{host}:{remote_path}\n"
+                f"  ssh {user}@{host} 'sudo robotctl policy load {slot} {remote_path} && robotctl health'"
+            ),
+        )
+
+    subprocess.run(
+        ["scp", str(onnx_path), f"{user}@{host}:{remote_path}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    proc = subprocess.run(
+        [
+            "ssh",
+            f"{user}@{host}",
+            f"sudo robotctl policy load {slot} {remote_path} && robotctl health",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return DeployResult(
+        remote_path=remote_path,
+        slot=slot,
+        loaded=True,
+        rollback_cmd=rollback_cmd,
+        output=proc.stdout.strip(),
+    )

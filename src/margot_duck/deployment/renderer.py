@@ -104,9 +104,13 @@ def render_policy_rollout(
         shape = [1 if (not isinstance(d, int) or d <= 0) else d for d in inp.shape]
         extra_state[inp.name] = np.zeros(shape, dtype=np.float32)
 
+    eff_skill = "recover" if forced_spawn != "standing" else "velstand"
+    eff_variant: ModelVariant = (
+        "groundcontact" if forced_spawn != "standing" and model_variant == "walk" else model_variant
+    )
     env = MicroDuckSkillEnv(
-        skill="velstand",
-        model_variant=model_variant,
+        skill=eff_skill,
+        model_variant=eff_variant,
         backlash=backlash,
         use_bam=True,
         bam_cfg=BamActuatorConfig(vin=7.4, delay_min_lag=4, delay_max_lag=4),
@@ -164,12 +168,18 @@ def render_policy_rollout(
                     f"vx={lv[0]:+.2f}  [{c_str}]  tau={info['peak_torque_nm']:.2f}Nm"
                 )
 
-            if info.get("fell") or terminated:
+            if forced_spawn == "standing":
+                if info.get("fell") or terminated:
+                    survived = False
+                    break
+            elif terminated:
                 survived = False
                 break
             survival_s = sim_t
             if truncated:
                 break
+        if forced_spawn != "standing":
+            survived = bool(info["tilt_deg"] < 25.0 and info["trunk_z"] > 0.09)
     finally:
         renderer.close()
         env.close()

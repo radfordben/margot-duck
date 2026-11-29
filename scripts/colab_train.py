@@ -158,10 +158,16 @@ def _parse_rsl_rl_metrics(log_text: str) -> list[dict[str, float | int]]:
             if m:
                 val = float(m.group(1))
                 rec[key] = int(val) if key == "total_timesteps" else val
+        terms: dict[str, float] = {}
         for m_term in re.finditer(r"Episode_Reward/([A-Za-z0-9_]+):\s+([-\d.]+)", block):
-            rec[f"diag/{m_term.group(1)}"] = float(m_term.group(2))
+            tval = float(m_term.group(2))
+            rec[f"diag/{m_term.group(1)}"] = tval
+            terms[m_term.group(1)] = tval
+        if terms:
+            rec["terms"] = terms
         if "total_timesteps" in rec:
             rec["timesteps"] = rec["total_timesteps"]
+            rec["step"] = rec["total_timesteps"]
         if "policy_std" in rec:
             rec["policy_std_deg"] = round(float(rec["policy_std"]) * 57.2957795, 2)
         records.append(rec)

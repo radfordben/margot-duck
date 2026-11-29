@@ -1,0 +1,67 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "margot-duck"
+version = "2.0.0"
+description = "Full local-to-sim2real RL training, evaluation, studio, and hardware deployment environment for the Pollen Robotics MicroDuck"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # Match upstream microduck_rl / mjlab 1.3.0 MuJoCo major version
+    "mujoco>=3.10,<3.11",
+    "gymnasium>=1.0",
+    "stable-baselines3>=2.4",
+    "torch>=2.5",
+    "onnx>=1.17",
+    "onnxscript>=0.2",
+    "onnxruntime>=1.20",
+    "numpy>=1.26",
+    "scipy>=1.14",
+    "tensorboard>=2.18",
+    "huggingface_hub>=0.27",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "psutil>=6.0",
+    "imageio>=2.35",
+    "imageio-ffmpeg>=0.5",
+    "pillow>=10.1",
+    "rich>=13.9",
+    "typer>=0.15",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "httpx>=0.27",
+    "ruff>=0.8",
+]
+
+[project.optional-dependencies]
+accel = [
+    "numba>=0.60",
+]
+
+[project.scripts]
+margot = "margot_duck.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/margot_duck"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: runs a real training or heavy simulation rollout",
+    "upstream: requires upstream MJCF models or official policies (run ./scripts/setup.sh)",
+]
+
+[tool.ruff]
+src = ["src", "tests"]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
+ignore = ["B008"]

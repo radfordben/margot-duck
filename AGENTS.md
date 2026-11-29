@@ -1,148 +1,49 @@
-# margot-duck — Microduck local-training workspace
+# AGENTS.md — Playbook for AI Coding Agents in `margot-duck`
 
-Personal lab adapted from [jonathanhawkins/microduck-lab](https://github.com/jonathanhawkins/microduck-lab)
-(Apache-2.0). Not affiliated with Pollen Robotics.
+This repository is a complete local-to-sim2real RL training, evaluation, 3D studio, and hardware deployment environment for the **Pollen Robotics MicroDuck**.
 
-This repo is a community harness for training and watching RL policies for the
-[Microduck](https://pollen-robotics.com/microduck) — Pollen Robotics' ~25 cm,
-~800 g bipedal robot (14 Dynamixel XL330 servos, IMU, 50 Hz control) — **on an
-ordinary Mac, no CUDA GPU required**. It is not affiliated with Pollen Robotics.
+Read this playbook before modifying observations, rewards, physics, or export code.
 
-The workspace is four side-by-side checkouts. This repo tracks two of them; the
-two upstream Pollen repos are cloned next to them (they are in `.gitignore`):
+## Hard Invariants (NEVER break these)
 
-| Repo | What it is | Stack |
-|---|---|---|
-| `microduck_local/` | **This repo.** Local CPU-MuJoCo + Stable Baselines 3 PPO prototyping harness — same 61-obs contract and MJCF as microduck_rl. Includes `duck-lab`, the streaming backend for duck-viewer, and the 🎓 teach-a-trick training loop. | Python 3.12 / uv |
-| `duck-viewer/` | **This repo.** Next.js + react-three-fiber browser viewer — many policies/checkpoints walking side by side, live over WebSocket from `duck-lab`. | Next.js / TS |
-| `microduck/` | Upstream: the robot's onboard software, shipped ONNX policies, docs. Clone from `pollen-robotics/microduck`. | Rust workspace |
-| `microduck_rl/` | Upstream: the official GPU training stack (MuJoCo Warp + mjlab + PPO), BAM actuator sim2real recipe, ONNX export. Clone from `pollen-robotics/microduck_rl`. **This is the sim2real recipe; this repo is the prototyping loop.** | Python 3.12 / uv |
+1. **Shared 61D obs / 14D action / 50 Hz ONNX contract (`src/margot_duck/contract.py`)**
+   - Obs order is the robot's live hot-swap contract:
+     `[base_ang_vel(3), projected_gravity(3), joint_pos_rel(14), joint_vel(14), last_action(14), twist_cmd(3), head_pose_cmd(4), body_pose_cmd(6)]`
+   - Never reorder, drop, or add observation dimensions per skill — zero-pad unused command slots.
+   - Joint order: `0–4` left leg (`hip_yaw, hip_roll, hip_pitch, knee, ankle`), `5–8` neck/head (`neck_pitch, head_pitch, head_yaw, head_roll`), `9–13` right leg.
+   - Action target: `motor_target = DEFAULT_POSE + action * action_scale` (unfiltered 50 Hz; no hidden EMA action filter).
 
-## Setup
+2. **Baked observation normalizer (`src/margot_duck/deployment/export_onnx.py`)**
+   - Always export via `export_sb3_to_onnx()` / `uv run margot export`. It bakes `VecNormalize` stats inside the ONNX graph (`actor(normalizer(obs))`) and asserts numerical parity `< 1e-4` against `onnxruntime`.
+   - Never hand-convert a checkpoint without its normalizer.
 
-One command does all of the below (upstream clones at the pinned shas, the
-shipped policies from the Hub, `uv sync`, `npm install`, a smoke test) on a
-Mac or Linux:
+3. **Penalty sign invariant (`src/margot_duck/rewards/registry.py`)**
+   - Every `kind="penalty"` function returns a non-negative cost (`>= 0.0`) and MUST carry `weight <= 0.0`.
+   - Every `kind="reward"` function returns `>= 0.0` and MUST carry `weight >= 0.0`.
+   - `PenaltySignGuard` enforces this statically and at runtime. Never bypass it.
 
-```bash
-git clone <this repo> margot-duck && cd margot-duck && ./scripts/setup.sh
-```
+4. **Non-accumulating Domain Randomization (`src/margot_duck/physics/domain_rand.py`)**
+   - Always snapshot compile-time MuJoCo defaults once on construction and restore before sampling each episode. Never multiply or add cumulatively across episodes.
 
-By hand:
+5. **BAM M6 + Backlash honesty (`src/margot_duck/physics/bam.py`)**
+   - Under BAM, `dof_frictionloss` is computed dynamically every substep from motor + external load; do not randomize static `dof_frictionloss` expecting it to persist — randomize `bam.friction_scale`.
+   - On `*_backlash.xml` models, both firmware PD and actor observations read through the passive backlash hinge (`q_enc = q_servo + q_backlash`).
 
-```bash
-git clone <this repo> margot-duck && cd margot-duck
-git clone https://github.com/pollen-robotics/microduck
-git clone https://github.com/pollen-robotics/microduck_rl
-# The contract, golden-bit and symmetry tests are measured against specific
-# upstream models and policies — the same shas CI pins (.github/workflows/tests.yml).
-# (The golden bits are per platform, tests/goldens/; a platform without a
-# recording skips them — record yours with MICRODUCK_RECORD_GOLDENS=1.)
-git -C microduck_rl checkout badc4e7ffe5507fd7acb1a21487bd2925c1afe5a
-git -C microduck checkout 2c61dcc1f03440541cdc0729f7a375b2a9ea3005
-cd microduck_local && uv sync            # needs https://docs.astral.sh/uv/
-# The shipped policies left the microduck repo for the Hub on 2026-09-03
-# (ef4becf); the pinned sha above still vendors them, any later one does not.
-# This Hub revision is byte-identical to the vendored set — see setup.sh.
-uv run hf download pollen-robotics/microduck-policies \
-  alpha_walking.onnx alpha_stand.onnx alpha_sitstand.onnx alpha_ground_pick.onnx \
-  ball_kick_left.onnx ball_kick_right.onnx roller.onnx roller_crouch.onnx roulade.onnx \
-  --revision 088524a64e2557dc453256b6071dbb9d23888802 --local-dir ../microduck/policies --quiet
-cd ../duck-viewer && npm install
-```
+6. **Symmetry only on symmetric skills**
+   - Enable `use_symmetry=True` only when left/right reflection preserves the task. Keep `use_symmetry=False` for asymmetric tricks (e.g., `one_leg`, single-foot kicks).
 
-`microduck_local` finds the MJCF models in `../microduck_rl` (override with
-`MICRODUCK_RL_DIR`) and the shipped reference policies in
-`../microduck/policies/` (downloaded from
-[pollen-robotics/microduck-policies](https://huggingface.co/pollen-robotics/microduck-policies)
-by `setup.sh`; upstream no longer vendors them).
+## Reward-Design Rules (learned across `microduck_rl` & community repos)
 
-## Read the repo-local docs first — they are authoritative
+- **No jackpots**: rate-limit or slew transitions (`slewed_sit_stand`). Never pay an uncapped per-step arrival jackpot that encourages violent slamming.
+- **No positive rewards gated on fallen/bad states**: use potential-based progress (`delta_upright` = `Δcos(tilt)`) where rising pays and holding a flop pays zero.
+- **Motion-gated locomotion**: use `track_lin_vel_motion_gated` so a walking policy cannot farm alive/upright bonuses by standing frozen (upstream issue #46).
+- **Leg-only pose regularizer**: `leg_pose` excludes head joints (`5–8`) so head commands never fight the pose regularizer.
+- **Hardware safety shaping**: keep `impact_accel_z` active on dynamic tasks to protect XL330 plastic/metal gears from violent landings.
 
-- `microduck_local/README.md` — what the harness is/is not for, every command,
-  the measured performance story.
-- `microduck_local/AGENTS.md` — **the training playbook for agents**:
-  invariants, reward-design rules, verification discipline. Read it before
-  touching rewards, observations, or training code.
-- `duck-viewer/README.md` — viewer architecture and the GPU pitfalls already hit.
-- `microduck_rl/AGENTS.md` (upstream) — the full sim2real playbook the local
-  harness mirrors.
-- `.claude/skills/render-rollout/SKILL.md` — how to *look* at what a policy
-  actually does (works as plain documentation for any agent, not just Claude).
-- `docs/roadmap.md` — the working list of experiments: what to run next, the
-  command for each, and the number that would settle it. Read it before
-  starting anything open-ended, and **write the answer back into the item**
-  when you finish one — a negative result is worth as much as a positive one,
-  and this is where the next person finds out it was already tried.
+## Verification Discipline (before claiming a policy works)
 
-## What runs where
-
-- **Any Mac (tuned on Apple Silicon), CPU-only:** everything in this repo —
-  training (`train-walk`, `train-behavior`), eval, ONNX export, rendering,
-  the lab + viewer. Linux works too (set `MUJOCO_GL=egl` for offscreen
-  rendering); the MPS update path is Mac-only and auto-disables elsewhere.
-- **Linux / cloud CPU boxes:** the same commands, under a different torch
-  thread policy that `machine.py` detects (cores read from CPU affinity and
-  the cgroup quota, not `os.cpu_count()`, so a container gets its real
-  budget). Mac behavior is unchanged by it — see "Cloud and Linux
-  training" in `microduck_local/README.md` for the measurements and the
-  `--compare-profiles` A/B.
-- **Needs a CUDA GPU:** the upstream `microduck_rl` MuJoCo Warp training —
-  the final sim2real step once a behavior prototyped here is worth it.
-- **Runs on the robot:** ONNX exported by `export-walk` is drop-in compatible
-  with the deployment contract, but ship policies retrained on the official
-  stack — see "sim2real honesty" in `microduck_local/AGENTS.md`.
-
-## Command crib
-
-```bash
-# --- microduck_local (run from microduck_local/) ---
-uv run --with pytest pytest tests/            # contract tests — run before training
-uv run train-walk --envs 32 --steps 3_000_000 --run-name my-run
-uv run export-walk runs/my-run && uv run eval-walk runs/my-run/policy.onnx
-uv run train-behavior one_leg                 # teachable tricks (behaviors/)
-uv run train-brain --run-name follow-v6 --steps 2_000_000 --variety \
-    --title "Follower v6" --description "what it tests, and later what it found" --group shipped-followers
-uv run describe-brain p-n256-s31 --title ... --description ... --group capacity   # name a run after the fact
-uv run render-rollout --policy runs/my-run/policy.onnx --behavior stand --out /tmp/rr
-uv run machine-facts                          # cores + thread profile for THIS machine
-uv run bench-envs                             # the right --envs for THIS machine
-uv run bench-envs --compare-profiles          # mac profile vs linux/cloud profile, interleaved
-uv run duck-lab --checkpoints runs/my-run    # + viewer below → watch it in the browser
-uv run duck-lab --world playroom              # world mode: rooms, sensors, brains (the /sim page)
-uv run eval-tidy --seeds 3 --seconds 300      # Track 12 benchmark; trace-tidy / walker-facts to debug it
-uv run eval-pitch --seeds 4 --seconds 300     # soccer benchmark: two chase brains, shipped kicks, goals
-uv run eval-pitch --seeds 12 --per-side 3 --out runs/poacher.jsonl --tag poacher   # resumable: re-run the SAME
-                                              # command after any interruption and it continues (--seed0 extends)
-
-# --- duck-viewer (run from duck-viewer/) ---
-npm run dev                                   # then open the printed localhost URL
-npm test                                      # vitest: the canvas arithmetic (lib/*.test.ts)
-
-# --- upstream microduck_rl (run from microduck_rl/, GPU) ---
-uv run train <TASK> --env.scene.num-envs 64 --agent.max_iterations 5   # smoke test
-uv run scripts/infer_policy.py --walking ../microduck_local/runs/my-run/policy.onnx
-```
-
-## Conventions that matter
-
-- Policies are hot-swapped on the robot behind a **shared 61-dim obs /
-  14-action ONNX contract** — never change the obs layout per-task; zero-pad
-  unused command slots.
-- Always deploy ONNX from `export-walk` / upstream `scripts/export.py` — they
-  bake the obs normalizer in. Never hand someone a raw checkpoint.
-- Prototype here → port the env design to an mjlab cfg → retrain on GPU with
-  the official stack. The local harness is for minutes-long iteration loops,
-  not for the policy you put on hardware.
-- Every trained run carries a `title`, `description` and `group` in its
-  `brain.json` (`train-brain --title/--description/--group`, or
-  `describe-brain` later). The run name is an identifier and never changes;
-  the title is what the `/train` page and the `/sim` brain menu show. Write
-  the finding into the description when the experiment resolves — see
-  "Every run is a record" in `microduck_local/AGENTS.md`.
-- Before claiming anything about a trained policy, **render it and look**
-  (`render-rollout`) — reward curves and eval sums have repeatedly lied here.
-- If rollouts never contain the skill you're paying for, **fix the physics
-  curriculum, not the reward** — an unsampled state's value is never learned.
-  The full lesson (and the servo-ladder pattern that solved it) is in
-  `microduck_local/AGENTS.md` under "Reward design rules".
+1. Run unit & contract tests: `uv run --group dev pytest -v -m "not slow"`
+2. Run BAM M6 safety gates: `uv run margot eval <policy.onnx> --suite full`
+3. **Render and look**: `uv run margot render <policy.onnx> --out renders/<name>` and inspect `contact_sheet.png` — reward curves alone lie.
+4. For recovery/standup claims, use forced spawns (`--spawn face_down|face_up|sitting`) in single unbroken rollouts — never mistake an episode reset teleport for a get-up.
+5. Before deploying to real hardware, rehearse in `scripts/duck-sim` (`pollen-robotics/microduck`) and verify Schema-2 manifest validation via `uv run margot publish`.

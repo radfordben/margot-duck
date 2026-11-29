@@ -1,285 +1,145 @@
-# margot-duck 🦆: Telos's personal MicroDuck RL lab
+# margot-duck 🦆 — MicroDuck RL Training, Evaluation & Deployment Studio
 
-Train reinforcement-learning policies for the
-[Microduck](https://pollen-robotics.com/microduck), Pollen Robotics'
-open-source ~25 cm bipedal robot, **on an ordinary Apple Silicon Mac with no
-CUDA GPU**. Watch every policy walk, learn, and backflip live in your browser.
+A complete, modern, end-to-end training, verification, interactive 3D studio, and real-hardware deployment workspace for the **[Pollen Robotics MicroDuck](https://pollen-robotics.com/microduck)** (~25 cm, ~800 g open-source bipedal robot, 14 Dynamixel XL330 servos, IMU, VL53L5CX 8×8 ToF, head camera, 50 Hz ONNX control).
 
-This is **margot-duck** — Telos's personal lab fork, adapted from
-[jonathanhawkins/microduck-lab](https://github.com/jonathanhawkins/microduck-lab)
-(Apache-2.0). Same local CPU prototyping loop, same 61-obs / 14-action
-deployment contract. **Not affiliated with Pollen Robotics.**
+Built from a comprehensive review of the official Pollen Robotics repositories (`microduck`, `microduck_rl`, `microduck-challenges`, `microduck-arena`), partner cookbooks (**NVIDIA Isaac Lab 3.0 + Newton + ToF Obstacle Avoidance**, **PyTorch TorchRL**, **AMD ROCm**), and top community projects across GitHub and X (see [docs/ECOSYSTEM_REVIEW.md](docs/ECOSYSTEM_REVIEW.md)).
 
-![The duck lab viewer: nine ducks running live, mid-backflip and mid-headstand](docs/media/viewer.png)
+![Official Pollen Robotics velstand.onnx verified in margot-duck BAM M6 physics](docs/media/velstand_contact_sheet.jpg)
+*Annotated BAM M6 rollout contact sheet (`uv run margot render policies/official/velstand.onnx`) showing upright alternating bipedal gait, foot contacts, trunk height, tilt, and XL330 torque telemetry.*
 
-| Running (locally trained on CPU, BAM actuator physics) | Backflip showcase: spotter-assisted launch, policy landing, stand handoff |
-|---|---|
-| ![running](docs/media/running.gif) | ![backflip](docs/media/backflip.gif) |
+## Why this workspace exists
 
-The official [microduck_rl](https://github.com/pollen-robotics/microduck_rl)
-stack trains through MuJoCo Warp and needs a CUDA GPU. This project runs on the
-laptop you already have. It's a prototyping loop for reward design, curricula,
-and new tricks, built on the same MJCF robot model, the same 61-obs /
-14-action deployment contract, and the same 50 Hz timing. A behavior you invent
-here ports straight to the official stack for the final sim2real run, and the
-ONNX you export is drop-in compatible with the official tooling.
+| Stage | What you run here | Hardware needed |
+|---|---|---|
+| **1. Prototype & learn locally** | Declarative skill & reward registry, CPU-MuJoCo + exact **BAM M6 XL330** voltage/friction/backlash physics, SB3 PPO with bilateral symmetry, hierarchical **8×8 ToF obstacle avoidance** | Any Mac or Linux laptop (no CUDA GPU required) |
+| **2. Verify honestly before hardware** | Baked-normalizer ONNX export (`<1e-4` parity check), **Hardware Safety Gates** (torque, landing `|a_z|`, 0–30 ms command-latency sweep, low-battery sag, ±1° backlash, forced spawns), headless MP4 + **annotated contact sheets** | Local CPU |
+| **3. Scale to full sim-to-real** | One-command bridge to official `pollen-robotics/microduck_rl` (`--hf-jobs` on Hugging Face L4/A10G/A100 or local CUDA GPU), **Microduck Arena** challenges, and **NVIDIA Isaac Lab 3.0** | Cloud HF Jobs or NVIDIA GPU |
+| **4. Watch & teleop live** | `uv run margot studio` — zero-build FastAPI + Three.js 3D studio streaming real MicroDuck STL meshes, policy hot-swapping, 8×8 ToF heatmap, and 14-servo BAM torque telemetry | Browser |
+| **5. Deploy on your real MicroDuck** | Official **Schema-2 `manifest.json`** publisher (Hugging Face Hub or local `scp`) + safe `robotd` JSON-RPC client & one-command `robotctl policy load` / `reset` rollback | Your MicroDuck (or `scripts/duck-sim`) |
 
-Two upstream Pollen repos are used as side-by-side checkouts (see setup).
-Inspired by [jonathanhawkins/microduck-lab](https://github.com/jonathanhawkins/microduck-lab);
-Apache-2.0; not affiliated with or endorsed by Pollen Robotics.
+---
 
-## Before Christmas
+## Quick start (2 minutes)
 
-Goal: have a walking (and teachable) brain ready when the physical Microduck
-arrives.
-
-1. **Prototype here (Mac/CPU)** — reward design, curricula, and tricks in
-   `microduck_local/` + the browser viewer. Fast loops; no CUDA required.
-2. **Port / retrain on GPU** — move a behavior that works here into
-   [pollen-robotics/microduck_rl](https://github.com/pollen-robotics/microduck_rl)
-   (mjlab + MuJoCo Warp) for the real sim2real recipe. See
-   [docs/SIM2REAL.md](docs/SIM2REAL.md).
-3. **Deploy via the microduck runtime** — export ONNX with the obs normalizer
-   baked in, then load with `robotctl` / the onboard stack when the robot
-   arrives.
-
-Track day-to-day steps in [docs/CHECKLIST.md](docs/CHECKLIST.md).
-
-## What's in the box
-
-- **`microduck_local/`**: CPU-MuJoCo + Stable Baselines 3 PPO harness
-  - `train-walk` / `train-behavior`: velocity-command walking and a library of
-    teachable tricks, with mjlab-distilled rewards, symmetry augmentation,
-    obs normalization, and a penalty-sign guard
-  - Two actuator models: fast linearized XML servos, or the honest
-    BAM XL330 voltage model (numba-fused) for maneuvers that saturate servos
-  - `export-walk`: ONNX export with the obs normalizer baked in
-  - `eval-walk`: headless eval battery (falls, command tracking)
-  - `render-rollout`: mp4 for humans, **plus a captioned frame contact sheet
-    an AI assistant can read**, carrying per-frame heights, angles, and
-    contacts ([example](docs/media/contact-sheet.png))
-  - `bench-walk` / `bench-envs`: find the right worker count for *your* machine
-  - `duck-lab`: the streaming backend that drives the browser viewer
-- **`duck-viewer/`**: Next.js + react-three-fiber viewer
-  - Many ducks side by side, live over WebSocket at 25 Hz; drag policy chips
-    onto ducks to hot-swap brains mid-stride
-  - **🎓 Teach panel**: ask for one of nine built-in tricks ("stand on one
-    leg") — keyword-matched, no LLM in the loop — see its reward recipe in
-    plain English, watch the trainee improve every ~15 s as live snapshots
-    hot-load, then drag the reward sliders and fine-tune. Reward shaping with
-    no Python in the loop.
-  - Staged curricula for hard tricks (the backflip is 5 chained stages), with
-    the viewer narrating the chain
-  - **🎬 Animate panel**: a keyframe pose editor with a game-style control rig.
-    Author a motion clip in the browser, then "train this" makes RL learn to
-    physically execute it
-  - **🎥 Capture panel**: 📷 for a full-res PNG, 🎥 to have the camera frame a
-    duck and film it. The lab converts the take to an mp4 and a GIF you can
-    paste straight into a PR
-  - **⤓ ONNX download** on any run (the baked export, normalizer included), and
-    **⚙ settings** to connect your own Hugging Face token (stored and
-    validated today; the GPU-job launcher is not wired up yet)
-
-![Teaching a trick from the browser](docs/media/teach.png)
-
-## Quick start
-
-Prereqs: macOS on Apple Silicon (Linux works too), [uv](https://docs.astral.sh/uv/),
-Node 20+, ~3 GB of disk for the checkouts and models.
+Requirements: Python 3.12+, [`uv`](https://docs.astral.sh/uv/), `git`.
 
 ```bash
-git clone https://github.com/radfordben/margot-duck && cd margot-duck
-./scripts/setup.sh    # upstream clones at the pinned shas, the shipped policies
-                      # from the Hub, uv sync, npm install, a smoke test
-
-# …or by hand — the same steps, which AGENTS.md "Setup" lists with the pinned shas:
-git clone https://github.com/pollen-robotics/microduck        # robot software, docs
-git clone https://github.com/pollen-robotics/microduck_rl     # MJCF models, official stack
-cd microduck_local
-uv sync
-# The shipped policies moved off the microduck repo and onto the Hub
-# (https://huggingface.co/pollen-robotics/microduck-policies); the harness
-# expects them in ../microduck/policies/. Same pinned revision as setup.sh:
-uv run hf download pollen-robotics/microduck-policies \
-  alpha_walking.onnx alpha_stand.onnx alpha_sitstand.onnx alpha_ground_pick.onnx \
-  ball_kick_left.onnx ball_kick_right.onnx roller.onnx roller_crouch.onnx roulade.onnx \
-  --revision 088524a64e2557dc453256b6071dbb9d23888802 --local-dir ../microduck/policies --quiet
-uv run --with pytest pytest tests/        # contract tests, should be all green
-
-# train your first walking policy (a few minutes on an M-series Mac)
-uv run train-walk --envs 32 --steps 3_000_000 --run-name first-gait
-uv run export-walk runs/first-gait
-uv run eval-walk runs/first-gait/policy.onnx
-
-# fire up the lab + viewer
-uv run duck-lab runs/first-gait ../microduck/policies/alpha_walking.onnx
-cd ../duck-viewer && npm install && npm run dev   # open the printed URL
+git clone https://github.com/radfordben/margot-duck.git
+cd margot-duck
+./scripts/setup.sh
 ```
 
-Then open the 🎓 teach panel and ask the duck to "stand on one leg".
+`setup.sh` installs dependencies via `uv`, clones upstream `pollen-robotics/microduck_rl` into `.upstream/microduck_rl` (for the canonical MJCF models, backlash twins, and STL meshes), downloads the latest official Pollen Robotics policy set (including `velstand.onnx` and `manifest.json`) into `policies/official/`, and checks the environment.
 
-## Performance (measured, Apple M-series)
+### First commands to run
 
-Every number below is reproduced in
-[microduck_local/README.md](microduck_local/README.md) with its methodology,
-including the experiments that got **rejected**.
+```bash
+# 1. Inspect hardware budget, upstream MJCFs, and official policies
+uv run margot info
 
-- **~16.5k env-steps/s** on the shipped 32-env recipe (about 1 min per 1M
-  steps); ~27k steps/s peak in throughput configs
-- **One compiled MuJoCo model shared across all workers** (fork +
-  copy-on-write): 64 envs dropped from **41 GB to 1.5 GB** of memory
-- Semaphore + shared-memory IPC instead of pipes/pickles per step
-- numba-fused BAM actuator kernels, bitwise-identical to the numpy reference
-- Optional MPS (Apple GPU) PPO updates, auto-enabled only where they measured
-  faster
-- Two throughput "wins" (overlapped updates, big-batch) raised steps/s 25-40%
-  but **halved learning per step** in seed-matched A/Bs, so they ship as
-  opt-in flags rather than defaults. Reward per wall-second is the metric that
-  matters.
+# 2. Run the full contract + BAM physics + official velstand.onnx test suite
+uv run --group dev pytest -v -m "not slow"
 
-## Teach the duck your own trick
+# 3. Rehearse Pollen's official velstand.onnx against BAM M6 hardware safety gates
+uv run margot eval policies/official/velstand.onnx --suite full --out renders/velstand_eval.json
 
-Tricks are plain-English reward recipes in
-[`behaviors/`](microduck_local/src/microduck_local/behaviors). A `Behavior` is
-a set of reward terms, chat keywords, and optionally a staged curriculum for
-the harder maneuvers. Add one, lock it with a test, and it shows up in the
-viewer's teach panel with live sliders. The full playbook is in
-[microduck_local/AGENTS.md](microduck_local/AGENTS.md): contract invariants,
-reward-design rules, and the verification discipline that keeps you from
-fooling yourself.
+# 4. Render an MP4 video + AI/human-readable diagnostic contact sheet
+uv run margot render policies/official/velstand.onnx --out renders/velstand
 
-The teach panel only offers tricks that exist in `behaviors/`: an unrecognized
-request returns the catalog rather than improvising a recipe. Adding a tenth is
-a Python change — see [Working with AI assistants](#working-with-ai-assistants)
-if you'd rather have a coding agent draft it.
+# 5. Launch the interactive 3D Studio (hot-swap policies, teleop, shove, 8x8 ToF, torques)
+uv run margot studio
+```
 
-## Animate: keyframe a motion, then make it real
+---
 
-The 🎬 animate panel is a pose-and-timeline editor for authoring **reference
-motion clips** in the browser, and the bridge from animation to RL.
+## Teaching your MicroDuck new skills
 
-![Dragging the rig's squat handle](docs/media/animate-rig.gif)
+### Built-in skill catalog (`uv run margot skills --rewards`)
 
-- **Pose the duck directly** (click a body part, drag) or through the
-  **🎮 control rig**, a set of animator-style macro handles (`squat`, `lean`,
-  leg swings, `sway`, `stance`, `twist`, `toes`, `look`). Each control is a
-  direction in joint space chosen so feet stay planted and the controls are
-  mutually orthogonal: squatting never disturbs the lean slider, and a stride
-  keyed over a crouch keeps the crouch. A ⇕ handle parks on the duck itself,
-  and dragging it down is what drives the squat in the clip above.
-- **Keyframe timeline** with auto-key, scrub/playback, and looping; the lab
-  solves each pose server-side so the preview duck stays grounded. Clips save
-  to [`microduck_local/clips/`](microduck_local/clips) as plain JSON
-  (`run`, `sprint-cycle`, `backflip` ship as examples).
-- **⚡ Train this**: the clip becomes the reward. DeepMimic-style motion
-  imitation ("be in the reference pose for right now") turns an open-ended
-  search like *discover a backflip* into a tracking problem the policy can
-  solve, without touching the 61-obs deployment contract. See
-  [`motion.py`](microduck_local/src/microduck_local/motion.py).
+10 ready-to-train skills are built on a TorchRL-inspired **composable reward registry** with an automated **`PenaltySignGuard`** (preventing double-negated penalties from turning into reward hacks):
 
-## Capture: screenshots, video and GIFs, from the browser
+| Skill | Kind | Symmetry | Description |
+|---|---|---|---|
+| `stand` | `perpetual` (`stand`) | Yes | Quiet two-foot stand + head & trunk roll/pitch/height steering |
+| `walk` | `perpetual` (`walk`) | Yes | Omnidirectional `(vx, vy, vyaw)` gait with motion-gated tracking (prevents standing-still local optimum) |
+| `velstand` | `perpetual` (`walk`) | Yes | Unified walk + quiet zero-command standing (official v5+ `robotd` pattern) |
+| `sprint` | `perpetual` (`walk`) | Yes | High-speed 2 m sprint tuned for Microduck Arena `sprint-2m` |
+| `bow` | `episodic` (4.0 s) | Yes | Polite forward bow and smooth return to upright |
+| `one_leg` | `perpetual` (unwind 1.5 s) | No | Flamingo one-legged balance |
+| `nod_dance` | `episodic` (4.0 s) | No | Rhythmic head-nod and trunk sway dance |
+| `sit_stand` | `scripted` (`sitstand`) | Yes | Slewed sit ↔ stand via `twist.vx` posture flag (no-jackpot ramp) |
+| `hop` | `episodic` (2.5 s) | Yes | Controlled vertical hop with strict landing `|a_z|` hardware guard |
+| `recover` | `perpetual` (`stand`) | Yes | Fall recovery from forced `face_down`/`face_up`/`sitting` spawns using potential-based `delta_upright` |
 
-The capture panel sits at the top of the viewer and turns whatever the lab is
-doing right now into files you can drop into a PR or an issue. No screen
-recorder, no ffmpeg incantation.
+### Train, export, evaluate, render, and publish a skill
 
-![A finished take: the panel offers the mp4 and the gif](docs/media/capture.png)
+```bash
+# Train locally on CPU (add --backlash for ±1° gear-play robustness)
+uv run margot train bow --steps 200000 --envs 4 --run-name bow-v1
 
-- **📷 shot** (always available) downloads a full-resolution PNG of the current
-  view, named after the selected duck, or `duck-lab` for a crowd shot. The
-  selection ring is hidden for the capture render, and the whole
-  render → read → download runs inside the click's own user gesture, because
-  Chrome silently drops a page's second "automatic" download.
-- **🎥 record** (appears once you click a duck) films that one duck for you:
-  the camera glides to a ¾ front shot chosen from its heading, then holds it
-  with a slow drift while MediaRecorder captures the WebGL canvas. Orbit and
-  the camera keys pause for the take, and the footage comes out clean because
-  the labels and panels are DOM, not canvas.
-- **■ stop** uploads the take to the lab
-  ([`POST /captures`](microduck_local/src/microduck_local/viz_server.py)),
-  whose bundled ffmpeg writes a full-resolution h264 **mp4** and a 480 px
-  palette **gif** into `microduck_local/captures/`, and the panel offers both
-  as ⬇ downloads. Takes cap at 60 s.
+# Export with obs normalizer baked in + verified PyTorch/ORT parity (<1e-4)
+uv run margot export runs/bow-v1
 
-One gotcha: frames are pushed per *rendered* frame (`captureStream(0)` +
-`requestFrame()`), because automatic capture rides the browser's compositor and
-records almost nothing in a throttled tab. Keep the tab visible while
-recording. A take where the scene never rendered gets refused with a message
-instead of saved as a 0.1 s "video".
+# Evaluate against BAM M6 hardware safety gates
+uv run margot eval runs/bow-v1/policy.onnx --suite full --out runs/bow-v1/eval_report.json
 
-## Where this is going: `/sim`
+# Visually verify via MP4 + captioned contact sheet
+uv run margot render runs/bow-v1/policy.onnx --out runs/bow-v1/render
 
-[docs/sim-roadmap.md](docs/sim-roadmap.md) is the plan for the next chapter:
-simulate the robot's other senses (the head's 8×8 ToF depth matrix, the NPU
-duck detector, microphones, speaker, BLE proximity, odometry), add a brain
-layer that turns them into the robot's own `robot.move` / `robot.head`
-intents, and open a `/sim` page where ducks follow people, map rooms, and
-play soccer against each other. It ranks the work, explains what each piece
-teaches, and covers Windows support.
+# Package an official Schema-2 bundle (add --push --repo <you>/microduck-bow to upload to HF Hub)
+uv run margot publish runs/bow-v1/policy.onnx \
+  --name polite-bow --kind episodic --duration 4.0 \
+  --description "Bows smoothly from a two-foot stand and returns upright." \
+  --preview runs/bow-v1/render/media/preview.mp4 \
+  --out exports/polite-bow
+```
 
-## Working with AI assistants
+### Author your own custom skill in 10 seconds
 
-This repo is set up for agentic coding tools:
+```bash
+uv run margot new-skill spin_wave --kind episodic --duration 3.5 --description "Waves head and spins"
+```
 
-- **`AGENTS.md`** (root and per-project): the workspace map and the training
-  playbook, in the cross-tool convention used by Claude Code, Codex/ChatGPT,
-  and most open-source agents. `CLAUDE.md` includes it for Claude Code.
-- **`.claude/skills/`**: three skills, all of which read as plain
-  documentation for any agent, humans included. `render-rollout` teaches an
-  agent to *look at* what a policy actually does (render the rollout, read the
-  contact sheet) before believing reward curves; `watch-training` does the
-  same for the run that is training right now; `restart-servers` brings the
-  lab and viewer back up.
+This creates `src/margot_duck/skills/custom/spin_wave.py` and `tests/test_skill_spin_wave.py`, automatically registered with `margot skills` and `margot train spin_wave`.
 
-## Take the brain with you: ⤓ ONNX and 🤗 Hugging Face
+---
 
-**⤓ Download the brain.** Hover a run in the 🧠 policies panel and a ⤓ appears
-next to it; one click saves that run's `.onnx`. You always get `policy.onnx`,
-the deployable export with the observation normalizer baked in, and never a raw
-checkpoint. A checkpoint handed over without its normalizer is quietly a
-different policy. While a run is still training the button falls back to its
-newest `live.onnx` snapshot, so you can pull a brain mid-run. On a staged
-trick, the chain's ⤓ gives you the **final** stage: every stage fine-tunes the
-same network, so the last one is the whole trick.
+## Scaling to GPU & Hugging Face Jobs (Sim2Real)
 
-**🤗 Connect Hugging Face (BYOK).** The ⚙ button in the duck-lab HUD opens
-settings, where you paste your own Hugging Face access token. Create one with
-write access at
-[hf.co/settings/tokens](https://huggingface.co/settings/tokens).
+Local CPU PPO is ideal for rapid reward/skill prototyping. Before deploying dynamic gaits to physical hardware, promote the skill to 4,096+ parallel environments with full rough terrain + backlash DR on a local NVIDIA GPU or **Hugging Face Managed Jobs (`--hf-jobs`)**:
 
-![The ⚙ settings pane: bring your own Hugging Face key](docs/media/settings.png)
+```bash
+uv run margot mjlab velstand --flavor l4x1 --arena --isaac \
+  --write-stub exports/mjlab_velstand_stub.py
+```
 
-Bring your own key: your account, your billing, and the token never goes
-anywhere but huggingface.co. It gets validated with `whoami()` before anything
-is written, so a bad paste is rejected rather than stored. It lands in
-`microduck_local/hf-token.json`, mode `0600`, gitignored. The browser never
-sees it again: `GET /settings/hf` returns only your username and a mask like
-`hf_abcd…wxyz`. **disconnect** deletes the file.
+---
 
-That key is for the one step a laptop can't do, retraining a behavior you
-prototyped here on real GPUs under your own account. Storing and validating the
-token is what ships today. The HF Jobs launcher isn't wired up yet.
+## Deploying safely to your real MicroDuck
 
-## Sim2real, honestly
+When your MicroDuck arrives (or today using Pollen's official `scripts/duck-sim`):
 
-This harness is for **prototyping**: minutes-long feedback loops on reward
-design, observations, and curricula. It runs a subset of the official stack's
-domain randomization, so don't ship its policies to a real robot. Once a
-behavior works here, port the env design to an mjlab cfg in `microduck_rl` and
-retrain on GPU (that repo's `AGENTS.md` is the sim2real recipe). Everything
-here keeps the deployment contract so that port is mechanical.
+```bash
+# Check robot health via robotd JSON-RPC
+uv run margot duck health
 
-## What's being worked on
+# Dry-run or execute a validated SSH deploy with automatic rollback instructions
+uv run margot duck deploy exports/polite-bow/policy.onnx --host microduck.local --slot walk --dry-run
+```
 
-`docs/roadmap.md` is the working list: what to run next, the command for each,
-and the number that would settle it. Right now it is mostly the 🔎 `find_ball`
-brain — a scan-and-track behavior that aims the duck at a ball, so the
-ball-blind kick and ground-pick policies have eyes. It was prototyped on a
-cloud CPU and every open question on it wants a real machine.
+Read the complete Day-1 hardware onboarding and safety checklist in **[docs/HARDWARE_DEPLOYMENT.md](docs/HARDWARE_DEPLOYMENT.md)**.
+
+---
+
+## Documentation
+
+- **[docs/ECOSYSTEM_REVIEW.md](docs/ECOSYSTEM_REVIEW.md)** — Full review of Pollen's official repos, partner cookbooks (Isaac Lab 3.0, TorchRL, AMD ROCm), and popular community projects on GitHub & X.
+- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — 61D/14D contract, BAM M6 + backlash physics, declarative reward/skill registry, VL53L5CX 8×8 ToF hierarchical navigation, and Studio design.
+- **[docs/TRAINING_GUIDE.md](docs/TRAINING_GUIDE.md)** — Reward-design laws, avoiding reward hacking, local vs GPU/HF-Jobs workflows, and Microduck Arena competition guide.
+- **[docs/HARDWARE_DEPLOYMENT.md](docs/HARDWARE_DEPLOYMENT.md)** — Pre-arrival prep, Day-1 hardware setup, `duck-sim` rehearsal, `robotctl` policy loading, and safety rollback.
+- **[AGENTS.md](AGENTS.md)** — Operating rules and verification discipline for AI coding agents working in this repository.
 
 ## License
 
-Apache-2.0 (same as the upstream Microduck repos and
-[jonathanhawkins/microduck-lab](https://github.com/jonathanhawkins/microduck-lab)).
-See [NOTICE](NOTICE) for attribution. Not affiliated with or endorsed by
-Pollen Robotics; "Microduck" is their project.
+Apache-2.0. Not affiliated with or endorsed by Pollen Robotics or Hugging Face.
+Upstream robot MJCF models and meshes fetched by `setup.sh` retain their upstream `pollen-robotics/microduck_rl` license terms (`LICENSE-MODELS.md`).

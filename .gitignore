@@ -1,70 +1,38 @@
-# Upstream Pollen Robotics clones — cloned side by side, not part of this repo
-# (see README "Getting set up"). This repo tracks only the local-training stack.
-/microduck/
-/microduck_rl/
-# …or symlinked in from elsewhere (a trailing slash does not match a symlink)
-/microduck
-/microduck_rl
-
-# Python
-__pycache__/
-*.pyc
+# Python & uv
 .venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
 
-# Training artifacts and runtime state (regenerated; runs/ grows to GBs)
-microduck_local/runs/
-microduck_local/brains/*
-# …except the shipped learned brain (112 kB ONNX + its contract), so
-# `learned:follow-v1` works out of the box; the SB3 checkpoint stays local.
-!microduck_local/brains/follow-v1/
-microduck_local/brains/follow-v1/*
-!microduck_local/brains/follow-v1/brain.onnx
-!microduck_local/brains/follow-v1/brain.json
-!microduck_local/brains/follow-v3/
-microduck_local/brains/follow-v3/*
-!microduck_local/brains/follow-v3/brain.onnx
-!microduck_local/brains/follow-v3/brain.json
-!microduck_local/brains/follow-v2/
-microduck_local/brains/follow-v2/*
-!microduck_local/brains/follow-v2/brain.onnx
-!microduck_local/brains/follow-v2/brain.json
-!microduck_local/brains/follow-v4/
-microduck_local/brains/follow-v4/*
-!microduck_local/brains/follow-v4/brain.onnx
-!microduck_local/brains/follow-v4/brain.json
-!microduck_local/brains/follow-v5/
-microduck_local/brains/follow-v5/*
-!microduck_local/brains/follow-v5/brain.onnx
-!microduck_local/brains/follow-v5/brain.json
-microduck_local/recordings/
-microduck_local/lab-state.json
-microduck_local/teach-weights.json
-# 🤗 BYOK Hugging Face token (the viewer's ⚙ settings) — never commit
-microduck_local/hf-token.json
-microduck_local/hf-token.json.tmp
-microduck_local/hf-token.json.*.tmp
-# 🎥 viewer screen recordings (the record button) — local content, not repo
-microduck_local/captures/
+# Upstream clones & downloaded policies (fetched by scripts/setup.sh)
+.upstream/
+policies/official/
 
-# Pre-monorepo scaffold history, kept aside locally
-duck-viewer/.git-scaffold-backup/
+# Training runs, checkpoints, renders, exports
+runs/
+exports/
+renders/
+logs/
+*.mp4
+*.gif
+*.tb
+events.out.tfevents.*
 
-# macOS
-.DS_Store
-# legacy pre-rename state file (a still-running old server may recreate it)
-microduck_local/farm-state.json
-microduck_local/farm-server.log
-# backend log (restart.sh writes it)
-microduck_local/lab-server.log
-# viewer log (viewer.sh writes it)
-duck-viewer/viewer-server.log
-
-# Secrets / credentials (never commit)
+# Local secrets / env
 .env
-.env.*
-*.pem
-secrets.json
-**/box-secrets.json
-.github_token
+.env.local
+.hf_token
+
+# OS / IDE / MuJoCo logs
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+MUJOCO_LOG.TXT

@@ -27,7 +27,7 @@ Your MicroDuck arrives in a few weeks. Follow this playbook to prepare before de
    uv run margot duck walk --vx 0.15
    uv run margot duck stop
    ```
-3. **Prepare a Hugging Face account** (`uv run hf auth login`) so you can publish Schema-2 policy repos and submit GPU runs with `--hf-jobs`.
+3. **Set up Google Colab (L4/A100)** with your Google AI Pro compute units for full 4,096-env `microduck_rl` GPU runs (`uv run margot colab velstand`), and optionally run `uv run hf auth login` if you want to share Schema-2 policy bundles on the Hugging Face Hub.
 
 ---
 

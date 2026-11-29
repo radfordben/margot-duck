@@ -13,7 +13,7 @@ Built from a comprehensive review of the official Pollen Robotics repositories (
 |---|---|---|
 | **1. Prototype & learn locally** | Declarative skill & reward registry, CPU-MuJoCo + exact **BAM M6 XL330** voltage/friction/backlash physics, SB3 PPO with bilateral symmetry, hierarchical **8×8 ToF obstacle avoidance** | Any Mac or Linux laptop (no CUDA GPU required) |
 | **2. Verify honestly before hardware** | Baked-normalizer ONNX export (`<1e-4` parity check), **Hardware Safety Gates** (torque, landing `|a_z|`, 0–30 ms command-latency sweep, low-battery sag, ±1° backlash, forced spawns), headless MP4 + **annotated contact sheets** | Local CPU |
-| **3. Scale to full sim-to-real** | One-command bridge to official `pollen-robotics/microduck_rl` (`--hf-jobs` on Hugging Face L4/A10G/A100 or local CUDA GPU), **Microduck Arena** challenges, and **NVIDIA Isaac Lab 3.0** | Cloud HF Jobs or NVIDIA GPU |
+| **3. Scale to full sim-to-real** | Ready-to-run **Google Colab** L4/A100 notebook (`notebooks/microduck_colab_train.ipynb`) and CLI bridge (`margot colab` / `margot mjlab`) for official `pollen-robotics/microduck_rl`, **Microduck Arena**, and **NVIDIA Isaac Lab 3.0** | Google Colab (AI Pro L4/A100) or local NVIDIA GPU |
 | **4. Watch & teleop live** | `uv run margot studio` — zero-build FastAPI + Three.js 3D studio streaming real MicroDuck STL meshes, policy hot-swapping, 8×8 ToF heatmap, and 14-servo BAM torque telemetry | Browser |
 | **5. Deploy on your real MicroDuck** | Official **Schema-2 `manifest.json`** publisher (Hugging Face Hub or local `scp`) + safe `robotd` JSON-RPC client & one-command `robotctl policy load` / `reset` rollback | Your MicroDuck (or `scripts/duck-sim`) |
 
@@ -92,6 +92,8 @@ uv run margot publish runs/bow-v1/policy.onnx \
   --description "Bows smoothly from a two-foot stand and returns upright." \
   --preview runs/bow-v1/render/media/preview.mp4 \
   --out exports/polite-bow
+# Generate a standalone interactive HTML learning curve & reward breakdown report
+uv run margot report runs/bow-v1 --out renders/bow-v1-report.html
 ```
 
 ### Author your own custom skill in 10 seconds
@@ -104,13 +106,16 @@ This creates `src/margot_duck/skills/custom/spin_wave.py` and `tests/test_skill_
 
 ---
 
-## Scaling to GPU & Hugging Face Jobs (Sim2Real)
+## Scaling to GPU on Google Colab (Sim2Real)
 
-Local CPU PPO is ideal for rapid reward/skill prototyping. Before deploying dynamic gaits to physical hardware, promote the skill to 4,096+ parallel environments with full rough terrain + backlash DR on a local NVIDIA GPU or **Hugging Face Managed Jobs (`--hf-jobs`)**:
+Local CPU PPO is ideal for rapid reward/skill prototyping. Before deploying dynamic gaits to physical hardware, train at 4,096 parallel environments with rough terrain and ±1° backlash on a **Google Colab L4 or A100 GPU** (included in Google AI Pro's 200 monthly compute units):
+
+- **Open in Google Colab**: [notebooks/microduck_colab_train.ipynb](https://colab.research.google.com/github/radfordben/margot-duck/blob/main/notebooks/microduck_colab_train.ipynb) (mounts Google Drive for automatic checkpoint sync, runs `mjlab` or `margot train`, exports baked-normalizer ONNX, runs BAM M6 safety gates, and renders `contact_sheet.png`).
+- **Or print the notebook URL & `google-colab-cli` command from your terminal**:
 
 ```bash
-uv run margot mjlab velstand --flavor l4x1 --arena --isaac \
-  --write-stub exports/mjlab_velstand_stub.py
+uv run margot colab velstand --gpu L4
+uv run margot mjlab walk --gpu L4 --arena --isaac --write-stub exports/mjlab_walk_stub.py
 ```
 
 ---
@@ -135,7 +140,7 @@ Read the complete Day-1 hardware onboarding and safety checklist in **[docs/HARD
 
 - **[docs/ECOSYSTEM_REVIEW.md](docs/ECOSYSTEM_REVIEW.md)** — Full review of Pollen's official repos, partner cookbooks (Isaac Lab 3.0, TorchRL, AMD ROCm), and popular community projects on GitHub & X.
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — 61D/14D contract, BAM M6 + backlash physics, declarative reward/skill registry, VL53L5CX 8×8 ToF hierarchical navigation, and Studio design.
-- **[docs/TRAINING_GUIDE.md](docs/TRAINING_GUIDE.md)** — Reward-design laws, avoiding reward hacking, local vs GPU/HF-Jobs workflows, and Microduck Arena competition guide.
+- **[docs/TRAINING_GUIDE.md](docs/TRAINING_GUIDE.md)** — Reward-design laws, avoiding reward hacking, local CPU vs Google Colab L4/A100 workflows, learning reports, and Microduck Arena guide.
 - **[docs/HARDWARE_DEPLOYMENT.md](docs/HARDWARE_DEPLOYMENT.md)** — Pre-arrival prep, Day-1 hardware setup, `duck-sim` rehearsal, `robotctl` policy loading, and safety rollback.
 - **[AGENTS.md](AGENTS.md)** — Operating rules and verification discipline for AI coding agents working in this repository.
 

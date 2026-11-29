@@ -28,10 +28,13 @@ from margot_duck.rewards.registry import list_reward_terms
 from margot_duck.skills.base import SpawnMode, get_skill, list_skills
 from margot_duck.skills.scaffold import scaffold_skill
 from margot_duck.training.mjlab_bridge import (
+    ColabGpu,
     arena_commands,
+    colab_cli_command,
+    colab_notebook_url,
     generate_mjlab_task_stub,
-    hf_jobs_train_command,
     isaac_lab_commands,
+    mjlab_train_command,
 )
 from margot_duck.training.ppo_trainer import TrainConfig, train_skill
 
@@ -279,20 +282,53 @@ def publish(
 
 
 @app.command()
+def colab(
+    skill: str = typer.Argument("velstand", help="Skill to train on Google Colab GPU"),
+    gpu: ColabGpu = typer.Option("L4", "--gpu", help="Colab GPU tier: L4 (best value) | A100 | T4"),
+    mode: Literal["mjlab", "local"] = typer.Option(
+        "mjlab", "--mode", help="mjlab (4096-env MuJoCo Warp) or local (margot-duck PPO)"
+    ),
+    envs: int = typer.Option(4096, "--envs", help="Parallel envs for mjlab mode"),
+    iterations: int = typer.Option(3000, "--iterations", help="PPO iterations for mjlab mode"),
+    local_steps: int = typer.Option(300_000, "--steps", help="Total steps for local mode"),
+    run_name: str | None = typer.Option(None, "--run-name", "-n"),
+) -> None:
+    """Print Open-in-Colab notebook URL and `google-colab-cli` command for a skill."""
+    spec = get_skill(skill)
+    console.print(f"[bold]Google Colab GPU Training for '{spec.name}' ({spec.mjlab_task_id})[/bold]\n")
+    console.print("[cyan]# 1. Browser notebook (Google AI Pro L4/A100 + Drive persistence):[/cyan]")
+    console.print(colab_notebook_url())
+    console.print("\n[cyan]# 2. Terminal via google-colab-cli (auto-stops VM on exit):[/cyan]")
+    console.print(
+        colab_cli_command(
+            skill,
+            gpu=gpu,
+            mode=mode,
+            num_envs=envs,
+            max_iterations=iterations,
+            local_steps=local_steps,
+            run_name=run_name,
+        )
+    )
+
+
+@app.command()
 def mjlab(
     skill: str = typer.Argument("walk", help="Skill to promote to GPU sim2real"),
-    flavor: str = typer.Option("l4x1", "--flavor", help="HF Jobs GPU flavor: l4x1|a10g-large|a100-large"),
+    gpu: ColabGpu = typer.Option("L4", "--gpu", help="Google Colab GPU tier: L4 | A100 | T4"),
     write_stub: Path | None = typer.Option(None, "--write-stub", help="Write mjlab task cfg stub"),
     show_arena: bool = typer.Option(False, "--arena", help="Show Microduck Arena challenge commands"),
     show_isaac: bool = typer.Option(False, "--isaac", help="Show NVIDIA Isaac Lab 3.0 commands"),
 ) -> None:
-    """Print GPU / Hugging Face Jobs / Microduck Arena / Isaac Lab 3.0 sim2real commands."""
+    """Print Google Colab, local CUDA, Microduck Arena, and Isaac Lab 3.0 sim2real commands."""
     spec = get_skill(skill)
     console.print(f"[bold]GPU Sim2Real Promotion for '{spec.name}' ({spec.mjlab_task_id})[/bold]\n")
-    console.print("[cyan]# Hugging Face Managed GPU (--hf-jobs):[/cyan]")
-    console.print(hf_jobs_train_command(skill, flavor=flavor, use_hf_jobs=True))
+    console.print("[cyan]# Google Colab Notebook (recommended with Google AI Pro L4/A100):[/cyan]")
+    console.print(colab_notebook_url())
+    console.print(f"\n[cyan]# Google Colab CLI (--gpu {gpu}, auto-stops VM when done):[/cyan]")
+    console.print(colab_cli_command(skill, gpu=gpu, mode="mjlab"))
     console.print("\n[cyan]# Local NVIDIA CUDA GPU:[/cyan]")
-    console.print(hf_jobs_train_command(skill, use_hf_jobs=False))
+    console.print(mjlab_train_command(skill))
 
     if write_stub is not None:
         write_stub.parent.mkdir(parents=True, exist_ok=True)

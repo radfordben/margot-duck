@@ -1,55 +1,104 @@
-"""Sim-to-Real GPU & Cloud Bridge: mjlab (MuJoCo Warp), HF Jobs, Isaac Lab 3.0, and Arena.
+"""Sim-to-Real GPU Bridge: Google Colab (L4/A100), local CUDA mjlab, Isaac Lab 3.0, and Arena.
 
 Local CPU prototyping in `margot-duck` is for rapid iteration on reward design,
 curricula, and new skills. When a skill is ready for full hardware sim-to-real
-scale (4,096-16,384 parallel GPU envs with rough terrain + backlash + full BAM DR),
-this module generates the exact commands and mjlab task configs to run on:
-  1. Local NVIDIA CUDA GPU (`pollen-robotics/microduck_rl` via mjlab)
-  2. Hugging Face Managed GPUs (`--hf-jobs --flavor l4x1 | a10g-large | a100-large`)
+scale (4,096+ parallel GPU envs with rough terrain + backlash + full BAM DR),
+this module targets:
+  1. Google Colab GPUs (NVIDIA L4 24 GB / A100 40 GB via notebook or `google-colab-cli`)
+  2. Local NVIDIA CUDA GPU (`pollen-robotics/microduck_rl` via mjlab)
   3. Microduck Arena Challenges (`pollen-robotics/microduck-challenges`)
   4. NVIDIA Isaac Lab 3.0 + Newton (locomotion & VL53L5CX ToF obstacle avoidance)
 """
 
 from __future__ import annotations
 
+from typing import Literal
+
 from margot_duck.contract import get_microduck_rl_dir
 from margot_duck.skills.base import SkillSpec, get_skill
 
+ColabGpu = Literal["L4", "A100", "T4"]
 
-def hf_jobs_train_command(
+COLAB_NOTEBOOK_URL = (
+    "https://colab.research.google.com/github/radfordben/margot-duck/blob/main/"
+    "notebooks/microduck_colab_train.ipynb"
+)
+
+
+def colab_notebook_url() -> str:
+    """Return the direct Open-in-Colab URL for the MicroDuck GPU training notebook."""
+    return COLAB_NOTEBOOK_URL
+
+
+def mjlab_train_command(
     skill_name: str,
     *,
     num_envs: int = 4096,
     max_iterations: int = 3000,
-    flavor: str = "l4x1",
-    use_hf_jobs: bool = True,
     run_name: str | None = None,
+    rl_dir_override: str | None = None,
 ) -> str:
-    """Return the exact upstream `microduck_rl` GPU/HF-Jobs training command for a skill."""
+    """Return the upstream `microduck_rl` CUDA training command for Colab or a local GPU."""
     spec = get_skill(skill_name)
-    rl_dir = get_microduck_rl_dir()
+    rl_dir = rl_dir_override or str(get_microduck_rl_dir())
     parts = [
         f"cd {rl_dir} && uv run train {spec.mjlab_task_id}",
         f"--env.scene.num-envs {num_envs}",
         f"--agent.max-iterations {max_iterations}",
+        "--agent.logger tensorboard",
     ]
     if run_name:
         parts.append(f"--agent.run-name {run_name}")
-    if use_hf_jobs:
-        parts.extend(["--hf-jobs", f"--flavor {flavor}"])
     return " \\\n  ".join(parts)
+
+
+def colab_cli_command(
+    skill_name: str,
+    *,
+    gpu: ColabGpu = "L4",
+    mode: Literal["mjlab", "local"] = "mjlab",
+    num_envs: int = 4096,
+    max_iterations: int = 3000,
+    local_steps: int = 300_000,
+    backlash: bool = True,
+    run_name: str | None = None,
+) -> str:
+    """Return a `google-colab-cli` command that allocates a GPU, trains, and stops automatically."""
+    spec = get_skill(skill_name)
+    tag = run_name or f"{spec.name}-colab"
+    if mode == "mjlab":
+        inner = (
+            "curl -LsSf https://astral.sh/uv/install.sh | sh && "
+            "export PATH=$HOME/.local/bin:$PATH UV_HTTP_TIMEOUT=600 && "
+            "git clone --depth=1 --branch develop https://github.com/pollen-robotics/microduck_rl.git && "
+            "cd microduck_rl && uv sync && "
+            f"uv run train {spec.mjlab_task_id} "
+            f"--env.scene.num-envs {num_envs} --agent.max-iterations {max_iterations} "
+            f"--agent.logger tensorboard --agent.run-name {tag}"
+        )
+    else:
+        bl_flag = " --backlash" if backlash else ""
+        inner = (
+            "curl -LsSf https://astral.sh/uv/install.sh | sh && "
+            "export PATH=$HOME/.local/bin:$PATH && "
+            "git clone --depth=1 https://github.com/radfordben/margot-duck.git && "
+            "cd margot-duck && ./scripts/setup.sh && uv sync --extra accel && "
+            f"uv run margot train {spec.name} --steps {local_steps} --envs 8 "
+            f"--device cuda{bl_flag} --run-name {tag}"
+        )
+    return f"colab run --gpu {gpu} -- '{inner}'"
 
 
 def generate_mjlab_task_stub(skill: str | SkillSpec) -> str:
     """Generate a drop-in mjlab task cfg snippet mirroring a local Margot skill."""
     spec = get_skill(skill) if isinstance(skill, str) else skill
     weights_lines = "\n".join(
-        f'    # {k}: {v:+.3f}' for k, v in spec.reward_weights.items()
+        f"    # {k}: {v:+.3f}" for k, v in spec.reward_weights.items()
     )
     return f'''"""Auto-scaffolded mjlab GPU sim-to-real env cfg for skill '{spec.name}'.
 
 Drop into `microduck_rl/src/mjlab_microduck/tasks/microduck_{spec.name}_env_cfg.py`,
-register in `tasks/__init__.py`, and train on GPU or Hugging Face Jobs (`--hf-jobs`).
+register in `tasks/__init__.py`, and train on a Google Colab L4/A100 or local CUDA GPU.
 """
 
 from mjlab_microduck.tasks.microduck_velocity_env_cfg import (

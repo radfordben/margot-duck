@@ -57,25 +57,35 @@ Every run writes:
 
 ---
 
-## 3. Promoting a Skill to GPU Sim-to-Real (`microduck_rl` & Hugging Face Jobs)
+## 3. Visualizing Learning Progress
 
-When a prototyped gait or dynamic maneuver looks great locally, retrain it at **4,096 parallel environments** with full rough terrain, backlash, and BAM M6 randomization using Pollen's official `microduck_rl` stack:
+- **Standalone HTML report**: Compare one or more runs offline in any browser:
+  ```bash
+  uv run margot report runs/stand-v1 runs/stand-v2 --out renders/comparison.html
+  ```
+- **Live 3D Studio tab**: Run `uv run margot studio` and click **Training Progress** to watch return, episode length, tilt, policy std, and reward terms auto-refresh every 5 s while training runs.
+- **TensorBoard**: `uv run tensorboard --logdir runs/`.
+
+---
+
+## 4. Promoting a Skill to GPU Sim-to-Real on Google Colab (L4 / A100)
+
+When a prototyped gait or dynamic maneuver looks promising locally, train it at **4,096 parallel environments** with rough terrain, ±1° backlash, and full BAM M6 randomization on **Google Colab** (Google AI Pro includes 200 compute units/month; an NVIDIA L4 burns ~1.5–1.94 CU/hr, so a full 1–2 hour walking run costs roughly 2–4 CU):
 
 ```bash
-# Print exact HF Jobs, local CUDA, Arena, and Isaac Lab 3.0 commands + generate mjlab stub
-uv run margot mjlab walk --flavor l4x1 --arena --isaac \
+# Print the Open-in-Colab URL and google-colab-cli command for any skill
+uv run margot colab velstand --gpu L4
+
+# Also print Arena, Isaac Lab 3.0, and write an mjlab task stub
+uv run margot mjlab walk --gpu L4 --arena --isaac \
   --write-stub exports/mjlab_walk_stub.py
 ```
 
-### Training on Hugging Face Managed GPUs (no local NVIDIA GPU needed)
-```bash
-uv run hf auth login   # once
-cd .upstream/microduck_rl
-uv run train Mjlab-VelStand-Rough-Backlash-MicroDuck \
-  --env.scene.num-envs 4096 \
-  --agent.max-iterations 3000 \
-  --hf-jobs --flavor l4x1
-```
+### Option A: Browser Notebook (recommended)
+Open [notebooks/microduck_colab_train.ipynb](https://colab.research.google.com/github/radfordben/margot-duck/blob/main/notebooks/microduck_colab_train.ipynb), select **Runtime → Change runtime type → L4 GPU** (or **A100**), and run cells 1–7 in order. Checkpoints sync to Google Drive every 90 s, and cells 5–7 export baked-normalizer `policy.onnx`, run `margot eval --suite full`, render `contact_sheet.png`, and package a Schema-2 hardware bundle. Disconnect the runtime when finished so idle GPUs stop burning units.
+
+### Option B: Terminal via `google-colab-cli`
+`colab run --gpu L4 -- '...'` boots an L4 VM, trains, and tears the VM down automatically on exit so idle units are never wasted. Run `uv run margot colab <skill>` to copy the exact command.
 
 ### Training in NVIDIA Isaac Lab 3.0 (Rough Terrain & 8×8 ToF Obstacle Avoidance)
 ```bash

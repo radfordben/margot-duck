@@ -43,7 +43,8 @@ class TrainConfig:
     n_epochs: int = 5
     gamma: float = 0.99
     gae_lambda: float = 0.95
-    ent_coef: float = 0.005
+    ent_coef: float = 0.001
+    log_std_init: float = -1.6  # exp(-1.6) ~ 0.20 rad (~11.5 deg); SB3 default 0.0 (57 deg) causes suicide under action_rate penalty
     net_arch: tuple[int, ...] = (256, 256, 128)
     checkpoint_every_steps: int = 100_000
     resume_from: Path | None = None
@@ -122,12 +123,19 @@ class _TelemetryCallback(BaseCallback):
         for k, v in diag_terms.items():
             self.logger.record(f"diag/{k}", v)
 
+        policy_std_deg = None
+        if hasattr(self.model.policy, "log_std"):
+            std_rad = float(torch.exp(self.model.policy.log_std).detach().mean().item())
+            policy_std_deg = round(std_rad * (180.0 / np.pi), 2)
+            self.logger.record("diag/policy_std_deg", policy_std_deg)
+
         row: dict[str, Any] = {
             "step": int(self.num_timesteps),
             "wall_s": round(elapsed, 2),
             "sps": round(sps, 1),
             "ep_rew_mean": round(mean_rew, 4) if mean_rew is not None else None,
             "ep_len_mean": round(mean_len, 2) if mean_len is not None else None,
+            "policy_std_deg": policy_std_deg,
             "trunk_z_mean": round(float(np.mean(self._trunk_z)), 4) if self._trunk_z else None,
             "tilt_deg_mean": round(float(np.mean(self._tilt_deg)), 2) if self._tilt_deg else None,
             "peak_torque_nm": round(float(np.max(self._peak_tau)), 4) if self._peak_tau else None,
@@ -208,6 +216,7 @@ def train_skill(cfg: TrainConfig) -> TrainResult:
         policy_kwargs = {
             "activation_fn": torch.nn.ELU,
             "net_arch": {"pi": list(cfg.net_arch), "vf": list(cfg.net_arch)},
+            "log_std_init": cfg.log_std_init,
         }
         model = algo_cls(
             "MlpPolicy",

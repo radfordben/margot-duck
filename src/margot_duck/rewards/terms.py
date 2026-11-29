@@ -229,7 +229,7 @@ def foot_clearance(f: RewardFeatures, p: dict[str, Any]) -> float:
     kind="reward",
     description="Reward calm two-foot stillness when twist command is zero",
     cmd_threshold=0.02,
-    vel_std=0.08,
+    vel_std=0.20,
 )
 def stillness_at_zero(f: RewardFeatures, p: dict[str, Any]) -> float:
     if float(np.linalg.norm(f.twist_cmd)) >= p["cmd_threshold"]:

@@ -21,6 +21,7 @@ from margot_duck.deployment.evaluator import evaluate_policy
 from margot_duck.deployment.export_onnx import export_sb3_to_onnx
 from margot_duck.deployment.publisher import package_and_publish
 from margot_duck.deployment.renderer import render_policy_rollout
+from margot_duck.deployment.report import generate_training_report
 from margot_duck.hardware.robotd_client import RobotdClient, deploy_policy_ssh
 from margot_duck.machine import detect_machine
 from margot_duck.rewards.registry import list_reward_terms
@@ -222,6 +223,19 @@ def render(
         f"[green]Rendered[/green] {res.frames_rendered} frames (survived={res.survived}, {res.survival_s}s)\n"
         f"  Video:         {res.video_path}\n"
         f"  Contact sheet: {res.contact_sheet_path}"
+    )
+
+
+@app.command()
+def report(
+    run_dirs: list[Path] = typer.Argument(..., help="One or more run folders under runs/"),
+    out: Path = typer.Option(Path("renders/training_report.html"), "--out", "-o"),
+) -> None:
+    """Generate a self-contained interactive HTML learning curve & reward breakdown dashboard."""
+    res = generate_training_report(run_dirs, out)
+    console.print(
+        f"[green]Generated report[/green] -> [bold]{res.html_path}[/bold] "
+        f"({len(res.runs_included)} run(s), {res.total_points} rollout points)"
     )
 
 

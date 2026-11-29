@@ -44,13 +44,17 @@ def test_colab_and_mjlab_commands_cover_all_skills() -> None:
         assert "--hf-jobs" not in cmd_mjlab
 
         cmd_colab_mj = colab_cli_command(spec.name, gpu="L4", mode="mjlab")
-        assert "colab run --gpu L4" in cmd_colab_mj
+        assert "colab run --gpu L4 --timeout 0 scripts/colab_train.py" in cmd_colab_mj
         assert spec.mjlab_task_id in cmd_colab_mj
 
         cmd_colab_loc = colab_cli_command(spec.name, gpu="A100", mode="local")
-        assert "colab run --gpu A100" in cmd_colab_loc
-        assert f"margot train {spec.name}" in cmd_colab_loc
+        assert "colab run --gpu A100 --timeout 0 scripts/colab_train.py" in cmd_colab_loc
+        assert f"--skill {spec.name}" in cmd_colab_loc
 
         stub = generate_mjlab_task_stub(spec)
         assert f"make_microduck_{spec.name}_env_cfg" in stub
         assert "hf-jobs" not in stub.lower()
+
+    runner = REPO_ROOT / "scripts" / "colab_train.py"
+    assert runner.exists()
+    ast.parse(runner.read_text(encoding="utf-8"), filename=str(runner))

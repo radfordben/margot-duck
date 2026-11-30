@@ -1,0 +1,40 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "name": "velstand-colab",
+  "kind": "perpetual",
+  "entry_pose": "standing",
+  "description": "Colab L4 GPU-trained MicroDuck velstand policy (Mjlab-VelStand-Rough-Backlash-MicroDuck, 1000 iters / 49.15M steps, walk + quiet stand + yaw + fall recovery).",
+  "command": {
+    "encoding": "constant",
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "velocity [vx, vy, vyaw] (zeros if unused)",
+    "head": "4D neck/head deltas in rad (zeros if unused)",
+    "body": "6D body pose deltas (zeros if unused)"
+  },
+  "slot": "walk",
+  "training": {
+    "exported": "2026-11-29T08:19:45Z",
+    "source_file": "policy.onnx"
+  },
+  "eval": {
+    "verdict": "PASS",
+    "survival_rate": 1.0,
+    "mean_vel_rmse": 0.1259,
+    "max_torque_nm": 0.1689,
+    "max_impact_az": 24.23,
+    "p95_inference_ms": 0.164
+  }
+}

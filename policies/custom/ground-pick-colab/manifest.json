@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "name": "ground-pick-colab",
+  "kind": "episodic",
+  "entry_pose": "standing",
+  "description": "Colab T4 GPU-trained MicroDuck ground pick (beak scoop) policy (Mjlab-GroundPick-Rough-Backlash-MicroDuck, 2250 iters / 110.6M steps).",
+  "command": {
+    "encoding": "constant",
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "velocity [vx, vy, vyaw] (zeros if unused)",
+    "head": "4D neck/head deltas in rad (zeros if unused)",
+    "body": "6D body pose deltas (zeros if unused)"
+  },
+  "duration_s": 4.0,
+  "chain": false,
+  "slot": "ground_pick",
+  "training": {
+    "exported": "2026-11-29T16:53:22Z",
+    "source_file": "policy.onnx"
+  },
+  "eval": {
+    "verdict": "PASS",
+    "survival_rate": 1.0,
+    "mean_vel_rmse": 0.1357,
+    "max_torque_nm": 0.2408,
+    "max_impact_az": 24.44,
+    "p95_inference_ms": 0.085
+  }
+}

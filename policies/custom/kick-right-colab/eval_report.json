@@ -1,0 +1,84 @@
+{
+  "policy_path": "exports/kick-right-colab/policy.onnx",
+  "suite": "quick",
+  "verdict": "PASS",
+  "onnx_check": {
+    "path": "exports/kick-right-colab/policy.onnx",
+    "size_bytes": 793992,
+    "input_name": "obs",
+    "output_name": "actions",
+    "input_shape": [
+      1,
+      61
+    ],
+    "output_shape": [
+      1,
+      14
+    ],
+    "model_api": 1,
+    "mean_latency_ms": 0.055,
+    "p95_latency_ms": 0.108,
+    "zero_obs_action_norm": 16.586,
+    "passed": true,
+    "errors": []
+  },
+  "safety_gates": {
+    "onnx_contract_ok": true,
+    "no_nan_ok": true,
+    "impact_accel_ok": true,
+    "survival_ok": true,
+    "latency_ok": true,
+    "notes": [
+      "Peak torque 0.640 Nm reaches XL330 firmware saturation (0.641 Nm)"
+    ]
+  },
+  "scenarios": [
+    {
+      "name": "stand_still",
+      "seconds": 3.0,
+      "survived": true,
+      "survival_s": 3.0,
+      "reset_occurred": false,
+      "mean_trunk_z": 0.1054,
+      "min_trunk_z": 0.0987,
+      "mean_tilt_deg": 1.3,
+      "max_tilt_deg": 4.78,
+      "mean_vx": 0.0015,
+      "mean_vy": -0.007,
+      "mean_vyaw": -0.0024,
+      "vel_tracking_rmse": 0.0494,
+      "peak_torque_nm": 0.6405,
+      "rms_torque_nm": 0.1868,
+      "peak_impact_az": 33.39,
+      "action_rate_rms": 0.0404,
+      "nan_detected": false
+    },
+    {
+      "name": "walk_forward_0.25",
+      "seconds": 3.5,
+      "survived": true,
+      "survival_s": 3.5,
+      "reset_occurred": false,
+      "mean_trunk_z": 0.1051,
+      "min_trunk_z": 0.0992,
+      "mean_tilt_deg": 1.36,
+      "max_tilt_deg": 5.11,
+      "mean_vx": 0.0012,
+      "mean_vy": -0.0047,
+      "mean_vyaw": -0.0015,
+      "vel_tracking_rmse": 0.2531,
+      "peak_torque_nm": 0.6405,
+      "rms_torque_nm": 0.1858,
+      "peak_impact_az": 25.32,
+      "action_rate_rms": 0.0345,
+      "nan_detected": false
+    }
+  ],
+  "summary": {
+    "survival_rate": 1.0,
+    "mean_vel_rmse": 0.1512,
+    "max_torque_nm": 0.6405,
+    "max_impact_az": 33.39,
+    "p95_inference_ms": 0.108
+  }
+}

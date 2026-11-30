@@ -1,0 +1,82 @@
+{
+  "policy_path": "exports/velstand-colab/policy.onnx",
+  "suite": "quick",
+  "verdict": "PASS",
+  "onnx_check": {
+    "path": "exports/velstand-colab/policy.onnx",
+    "size_bytes": 794003,
+    "input_name": "obs",
+    "output_name": "actions",
+    "input_shape": [
+      1,
+      61
+    ],
+    "output_shape": [
+      1,
+      14
+    ],
+    "model_api": 1,
+    "mean_latency_ms": 0.069,
+    "p95_latency_ms": 0.164,
+    "zero_obs_action_norm": 0.8601,
+    "passed": true,
+    "errors": []
+  },
+  "safety_gates": {
+    "onnx_contract_ok": true,
+    "no_nan_ok": true,
+    "impact_accel_ok": true,
+    "survival_ok": true,
+    "latency_ok": true,
+    "notes": []
+  },
+  "scenarios": [
+    {
+      "name": "stand_still",
+      "seconds": 3.0,
+      "survived": true,
+      "survival_s": 3.0,
+      "reset_occurred": false,
+      "mean_trunk_z": 0.1163,
+      "min_trunk_z": 0.1154,
+      "mean_tilt_deg": 0.87,
+      "max_tilt_deg": 1.03,
+      "mean_vx": 0.0006,
+      "mean_vy": -0.0,
+      "mean_vyaw": 0.0044,
+      "vel_tracking_rmse": 0.0015,
+      "peak_torque_nm": 0.105,
+      "rms_torque_nm": 0.0348,
+      "peak_impact_az": 24.09,
+      "action_rate_rms": 0.0023,
+      "nan_detected": false
+    },
+    {
+      "name": "walk_forward_0.25",
+      "seconds": 3.5,
+      "survived": true,
+      "survival_s": 3.5,
+      "reset_occurred": false,
+      "mean_trunk_z": 0.1147,
+      "min_trunk_z": 0.1145,
+      "mean_tilt_deg": 1.26,
+      "max_tilt_deg": 1.77,
+      "mean_vx": 0.0028,
+      "mean_vy": 0.0003,
+      "mean_vyaw": -0.0121,
+      "vel_tracking_rmse": 0.2503,
+      "peak_torque_nm": 0.1689,
+      "rms_torque_nm": 0.0447,
+      "peak_impact_az": 24.23,
+      "action_rate_rms": 0.0048,
+      "nan_detected": false
+    }
+  ],
+  "summary": {
+    "survival_rate": 1.0,
+    "mean_vel_rmse": 0.1259,
+    "max_torque_nm": 0.1689,
+    "max_impact_az": 24.23,
+    "p95_inference_ms": 0.164
+  }
+}

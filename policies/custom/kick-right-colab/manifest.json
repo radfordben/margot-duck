@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "name": "kick-right-colab",
+  "kind": "episodic",
+  "entry_pose": "standing",
+  "description": "Colab T4 GPU-trained MicroDuck right-foot ball kick policy (Mjlab-BallKick-Flat-Backlash-MicroDuck, 2000 iters / 98.3M steps).",
+  "command": {
+    "encoding": "constant",
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "velocity [vx, vy, vyaw] (zeros if unused)",
+    "head": "4D neck/head deltas in rad (zeros if unused)",
+    "body": "6D body pose deltas (zeros if unused)"
+  },
+  "duration_s": 2.5,
+  "chain": false,
+  "slot": "kick_right",
+  "training": {
+    "exported": "2026-11-29T13:04:13Z",
+    "source_file": "policy.onnx"
+  },
+  "eval": {
+    "verdict": "PASS",
+    "survival_rate": 1.0,
+    "mean_vel_rmse": 0.1512,
+    "max_torque_nm": 0.6405,
+    "max_impact_az": 33.39,
+    "p95_inference_ms": 0.108
+  }
+}

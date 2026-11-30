@@ -20,6 +20,7 @@ exports/
 renders/
 logs/
 *.mp4
+!policies/custom/**/*.mp4
 *.gif
 *.tb
 events.out.tfevents.*

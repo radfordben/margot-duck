@@ -1,0 +1,67 @@
+"""Margot S0: unified walking + 21-emotion locomotion & expression stack."""
+
+from margot_duck.s0.balance import (
+    BalanceConfig,
+    MicroDuckBalanceSolver,
+    S0ReferenceLibrary,
+    VerifiedTake,
+    balance_and_verify_library,
+    load_reference_library,
+    save_reference_library,
+)
+from margot_duck.s0.contract import (
+    EMOTION_NAMES,
+    EMOTION_TO_ID,
+    HEAD_JOINT_INDICES,
+    LEG_JOINT_INDICES,
+    NUM_EMOTIONS,
+    S0_CROSSFADE_S,
+    S0_GATE_RAMP_S,
+    S0_LEG_ACTION_DIM,
+    S0_LOOKAHEAD_S,
+    S0_MAX_FOOT_LIFT_S,
+    S0_OBS_DIM,
+    S0_TAKES_PER_EMOTION,
+    S0RefFrame,
+    build_s0_obs,
+    combine_leg_and_head_action,
+    extract_leg_action,
+)
+from margot_duck.s0.emotions import EMOTION_SPECS, EmotionSpec, RawTake, generate_raw_library
+from margot_duck.s0.env import S0EvalReport, S0PolicyRunner, evaluate_s0_policy, render_s0_tour
+from margot_duck.s0.player import S0ReferencePlayer
+
+__all__ = [
+    "BalanceConfig",
+    "EMOTION_NAMES",
+    "EMOTION_SPECS",
+    "EMOTION_TO_ID",
+    "EmotionSpec",
+    "HEAD_JOINT_INDICES",
+    "LEG_JOINT_INDICES",
+    "MicroDuckBalanceSolver",
+    "NUM_EMOTIONS",
+    "RawTake",
+    "S0EvalReport",
+    "S0PolicyRunner",
+    "S0RefFrame",
+    "S0ReferenceLibrary",
+    "S0ReferencePlayer",
+    "S0_CROSSFADE_S",
+    "S0_GATE_RAMP_S",
+    "S0_LEG_ACTION_DIM",
+    "S0_LOOKAHEAD_S",
+    "S0_MAX_FOOT_LIFT_S",
+    "S0_OBS_DIM",
+    "S0_TAKES_PER_EMOTION",
+    "VerifiedTake",
+    "balance_and_verify_library",
+    "build_s0_obs",
+    "combine_leg_and_head_action",
+    "evaluate_s0_policy",
+    "extract_leg_action",
+    "generate_raw_library",
+    "load_reference_library",
+    "render_s0_tour",
+    "save_reference_library",
+]

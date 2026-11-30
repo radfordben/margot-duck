@@ -45,6 +45,8 @@ app = typer.Typer(
 )
 duck_app = typer.Typer(help="Control & deploy safely to a real MicroDuck or `duck-sim` via robotd.")
 app.add_typer(duck_app, name="duck")
+s0_app = typer.Typer(help="Margot S0 unified walking + 21-emotion reference synthesis, eval & tour rendering.")
+app.add_typer(s0_app, name="s0")
 
 console = Console()
 
@@ -407,6 +409,65 @@ def duck_deploy(
     res = deploy_policy_ssh(onnx_path, host=host, slot=slot, user=user, dry_run=dry_run)
     console.print(res.output)
     console.print(f"[cyan]Rollback command:[/cyan] {res.rollback_cmd}")
+
+
+# ---------------------------------------------------------------------------
+# `margot s0` subcommands for unified walking + 21-emotion S0 stack
+# ---------------------------------------------------------------------------
+
+
+@s0_app.command("build-refs")
+def s0_build_refs(
+    out: Path = typer.Option(Path("data/s0_references.npz"), "--out", "-o"),
+    seed: int = typer.Option(42, "--seed"),
+) -> None:
+    """Generate and ZMP/IK-verify all 21 emotions x 4 looping takes into an NPZ library."""
+    from margot_duck.s0 import balance_and_verify_library, save_reference_library
+
+    lib = balance_and_verify_library(seed=seed)
+    save_reference_library(lib, out)
+    console.print(f"[green]Saved verified S0 references[/green] -> {out}")
+    console.print_json(json.dumps(lib.summary()))
+
+
+@s0_app.command("eval")
+def s0_eval(
+    onnx_path: Path = typer.Argument(..., help="119D->10D S0 student ONNX or 61D->14D policy ONNX"),
+    refs: Path = typer.Option(Path("data/s0_references.npz"), "--refs"),
+    backlash: bool = typer.Option(True, "--backlash/--no-backlash"),
+    out: Path | None = typer.Option(None, "--out", "-o"),
+) -> None:
+    """Evaluate a policy across all 21 emotions (standing, walking+emoting, transitions) in BAM M6."""
+    from margot_duck.s0 import evaluate_s0_policy, load_reference_library
+
+    lib = load_reference_library(refs)
+    rep = evaluate_s0_policy(onnx_path, lib, backlash=backlash)
+    console.print(
+        f"[bold]{rep.policy_mode}[/bold] ({onnx_path}) | "
+        f"standing={rep.standing_pass_count}/{rep.standing_total} | "
+        f"walking={rep.walking_pass_count}/{rep.walking_total} | "
+        f"transition={rep.transition_survived} | "
+        f"leg_rmse={rep.mean_leg_rmse_rad:.4f} rad | head_rmse={rep.mean_head_rmse_rad:.4f} rad"
+    )
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(rep.to_dict(), indent=2), encoding="utf-8")
+        console.print(f"Saved report -> {out}")
+
+
+@s0_app.command("render")
+def s0_render(
+    onnx_path: Path = typer.Argument(..., help="119D->10D S0 student ONNX or 61D->14D policy ONNX"),
+    refs: Path = typer.Option(Path("data/s0_references.npz"), "--refs"),
+    out: Path = typer.Option(Path("renders/s0-tour"), "--out", "-o"),
+    backlash: bool = typer.Option(True, "--backlash/--no-backlash"),
+) -> None:
+    """Render an unbroken 9-emotion + walking transition MP4 and annotated 3x3 contact sheet."""
+    from margot_duck.s0 import load_reference_library, render_s0_tour
+
+    lib = load_reference_library(refs)
+    vid, sheet = render_s0_tour(onnx_path, lib, out, backlash=backlash)
+    console.print(f"[green]Rendered S0 tour[/green] -> {vid} and {sheet}")
 
 
 if __name__ == "__main__":

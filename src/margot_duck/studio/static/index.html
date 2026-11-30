@@ -145,6 +145,19 @@
       </div>
 
       <div class="card">
+        <h3>S0 Emotions (21)</h3>
+        <div class="slider-label"><span>Standing Gate</span><span id="s0-gate-val">1.00</span></div>
+        <div style="height:6px;background:#1e293b;border-radius:4px;overflow:hidden;margin:3px 0 6px;">
+          <div id="s0-gate-bar" style="height:100%;width:100%;background:#38bdf8;transition:width 80ms;"></div>
+        </div>
+        <div class="slider-label"><span>Beak Opening</span><span id="s0-beak-val">0.00</span></div>
+        <div style="height:6px;background:#1e293b;border-radius:4px;overflow:hidden;margin:3px 0 8px;">
+          <div id="s0-beak-bar" style="height:100%;width:0%;background:#f59e0b;transition:width 80ms;"></div>
+        </div>
+        <div id="s0-emotions-grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;"></div>
+      </div>
+
+      <div class="card">
         <h3>Spawn & Hardware Stress</h3>
         <select id="spawn-select">
           <option value="standing">Standing (STAND2)</option>
@@ -282,11 +295,26 @@
       tofCells.push(cell);
     }
 
-    // Populate policies & skills
+    // Populate policies, S0 emotions & skills
     async function initSidebar() {
       const pols = await (await fetch("/api/policies")).json();
       const sel = document.getElementById("policy-select");
       sel.innerHTML = pols.map((p) => `<option value="${p.path}">${p.label}</option>`).join("");
+      const emos = await (await fetch("/api/s0/emotions")).json();
+      const emoGrid = document.getElementById("s0-emotions-grid");
+      emoGrid.innerHTML = emos
+        .map((e) => `<button class="s0-emo-btn" data-emo="${e.name}" style="padding:4px 3px;font-size:11px;">${e.name}</button>`)
+        .join("");
+      emoGrid.querySelectorAll(".s0-emo-btn").forEach((btn) => {
+        btn.onclick = async () => {
+          const emotion = btn.getAttribute("data-emo");
+          await fetch("/api/s0/emotion", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ emotion }),
+          });
+        };
+      });
       const skills = await (await fetch("/api/skills")).json();
       document.getElementById("skills-list").innerHTML = skills
         .map((s) => `<div class="skill-item"><b>${s.name}</b> · ${s.manifest_kind}<p>${s.description}</p></div>`)
@@ -371,6 +399,16 @@
         document.getElementById("hud-vel").textContent = `vx: ${d.lin_vel_body[0].toFixed(2)} / ${d.twist_cmd[0].toFixed(2)}`;
         document.getElementById("hud-batt").textContent = `V: ${d.vin_eff.toFixed(2)}V`;
         document.getElementById("hud-feet").textContent = `feet: ${d.foot_contacts[0] ? "L" : "-"}${d.foot_contacts[1] ? "R" : "-"}`;
+
+        if (d.s0) {
+          document.getElementById("s0-gate-val").textContent = d.s0.gate.toFixed(2);
+          document.getElementById("s0-gate-bar").style.width = `${Math.round(d.s0.gate * 100)}%`;
+          document.getElementById("s0-beak-val").textContent = d.s0.beak.toFixed(2);
+          document.getElementById("s0-beak-bar").style.width = `${Math.round(d.s0.beak * 100)}%`;
+          document.querySelectorAll(".s0-emo-btn").forEach((b) => {
+            b.classList.toggle("primary", b.getAttribute("data-emo") === d.s0.emotion);
+          });
+        }
 
         // Update 8x8 ToF heatmap
         const flatTof = d.tof.flat();

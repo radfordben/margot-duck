@@ -22,7 +22,6 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import sys
 import textwrap
 from pathlib import Path
 
@@ -173,6 +172,8 @@ class S0ActorCritic(nn.Module):
         return mean, std, value
 
 
+import copy
+
 class BakedS0ExportWrapper(nn.Module):
     """Export-only module with static Sub/Div normalizer baked directly into ONNX graph."""
 
@@ -181,7 +182,7 @@ class BakedS0ExportWrapper(nn.Module):
         std = torch.sqrt(actor.norm.var + actor.norm.eps).clamp(min=1e-3)
         self.register_buffer("obs_mean", actor.norm.mean.detach().clone())
         self.register_buffer("obs_std", std.detach().clone())
-        self.net = actor.net
+        self.net = copy.deepcopy(actor.net)
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
         x = torch.clamp((obs - self.obs_mean) / self.obs_std, -10.0, 10.0)
@@ -794,7 +795,8 @@ def main() -> None:
     out_dir = Path(os.environ.get("MARGOT_OUT_DIR", "/content/out/colab-s0-v1"))
     out_dir.mkdir(parents=True, exist_ok=True)
     metrics_path = out_dir / "metrics.jsonl"
-    if metrics_path.exists():
+    resume_t2 = os.environ.get("MARGOT_S0_RESUME_T2", "").strip()
+    if metrics_path.exists() and not resume_t2:
         metrics_path.unlink()
 
     t0 = time.perf_counter()
@@ -813,15 +815,21 @@ def main() -> None:
     env = WarpS0Env(num_envs=num_envs, bank=bank, device=device, seed=42)
     ac = S0ActorCritic(S0_OBS_DIM, S0_LEG_DIM, log_std_init=-0.8).to(device)
 
-    print(f"[s0] === Stage 1: Teacher 2 Standing Emotions PPO ({t2_iters} iters x {num_envs} envs) ===", flush=True)
-    t2_stats = train_teacher2_ppo(
-        env,
-        ac,
-        num_iters=t2_iters,
-        horizon=horizon,
-        out_dir=out_dir,
-        metrics_path=metrics_path,
-    )
+    if resume_t2 and Path(resume_t2).exists():
+        print(f"[s0] Resuming Teacher 2 from {resume_t2} (skipping Stage 1 PPO)", flush=True)
+        ac.load_state_dict(torch.load(resume_t2, map_location=device))
+        ac.to(device)
+        t2_stats = {"stage": "teacher2_ppo", "step": t2_iters * horizon * num_envs, "resumed_from": resume_t2}
+    else:
+        print(f"[s0] === Stage 1: Teacher 2 Standing Emotions PPO ({t2_iters} iters x {num_envs} envs) ===", flush=True)
+        t2_stats = train_teacher2_ppo(
+            env,
+            ac,
+            num_iters=t2_iters,
+            horizon=horizon,
+            out_dir=out_dir,
+            metrics_path=metrics_path,
+        )
 
     student = S0ActorMLP(S0_OBS_DIM, S0_LEG_DIM).to(device)
     print(f"[s0] === Stage 2: On-Policy DAgger Student Distillation ({dagger_rounds} rounds x {num_envs} envs) ===", flush=True)
@@ -901,7 +909,18 @@ def main() -> None:
     # Ensure onnxruntime is available inside the uv env for strict <1e-4 export parity verification
     cmd = [uv_bin, "run", "--with", "onnxruntime", "python", str(worker_path)]
     print(f"[colab_s0] $ {' '.join(cmd)}", flush=True)
-    proc = subprocess.Popen(cmd, cwd=RL_DIR, env=env, stdout=sys.stdout, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen(
+        cmd,
+        cwd=RL_DIR,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(line, end="", flush=True)
     rc = proc.wait()
     if rc != 0:
         raise RuntimeError(f"S0 worker exited with status {rc}")

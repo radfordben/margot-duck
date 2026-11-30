@@ -1,0 +1,30 @@
+{
+  "task": "Margot-S0-WalkAnd21Emotions-Backlash-MicroDuck",
+  "run_name": "colab-s0-v1",
+  "num_envs": 2048,
+  "teacher2_iters": 600,
+  "dagger_rounds": 250,
+  "total_elapsed_s": 1385.8,
+  "teacher2_final": {
+    "stage": "teacher2_ppo",
+    "step": 29491200,
+    "resumed_from": "/content/out/colab-s0-v1/teacher2_emote.pt"
+  },
+  "dagger_final": {
+    "stage": "dagger_student",
+    "iteration": 249,
+    "step": 41779200,
+    "timesteps": 41779200,
+    "ep_rew_mean": -0.234,
+    "ep_len_mean": 410.0,
+    "bc_loss": 0.00234,
+    "steps_per_sec": 8928.2,
+    "terms": {
+      "bc_loss": 0.00234,
+      "fall_rate": 0.0036,
+      "leg_rmse_rad": 0.151
+    }
+  },
+  "student_onnx_bytes": 910272,
+  "teacher2_onnx_bytes": 910272
+}

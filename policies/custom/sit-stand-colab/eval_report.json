@@ -1,0 +1,82 @@
+{
+  "policy_path": "exports/sit-stand-colab/policy.onnx",
+  "suite": "quick",
+  "verdict": "PASS",
+  "onnx_check": {
+    "path": "exports/sit-stand-colab/policy.onnx",
+    "size_bytes": 794006,
+    "input_name": "obs",
+    "output_name": "actions",
+    "input_shape": [
+      1,
+      61
+    ],
+    "output_shape": [
+      1,
+      14
+    ],
+    "model_api": 1,
+    "mean_latency_ms": 0.062,
+    "p95_latency_ms": 0.103,
+    "zero_obs_action_norm": 4.3556,
+    "passed": true,
+    "errors": []
+  },
+  "safety_gates": {
+    "onnx_contract_ok": true,
+    "no_nan_ok": true,
+    "impact_accel_ok": true,
+    "survival_ok": true,
+    "latency_ok": true,
+    "notes": []
+  },
+  "scenarios": [
+    {
+      "name": "stand_still",
+      "seconds": 3.0,
+      "survived": true,
+      "survival_s": 3.0,
+      "reset_occurred": false,
+      "mean_trunk_z": 0.1172,
+      "min_trunk_z": 0.1155,
+      "mean_tilt_deg": 1.45,
+      "max_tilt_deg": 1.57,
+      "mean_vx": 0.003,
+      "mean_vy": -0.0003,
+      "mean_vyaw": -0.0293,
+      "vel_tracking_rmse": 0.0045,
+      "peak_torque_nm": 0.2318,
+      "rms_torque_nm": 0.0463,
+      "peak_impact_az": 24.91,
+      "action_rate_rms": 0.0042,
+      "nan_detected": false
+    },
+    {
+      "name": "walk_forward_0.25",
+      "seconds": 3.5,
+      "survived": true,
+      "survival_s": 3.5,
+      "reset_occurred": false,
+      "mean_trunk_z": 0.1174,
+      "min_trunk_z": 0.1155,
+      "mean_tilt_deg": 1.78,
+      "max_tilt_deg": 2.23,
+      "mean_vx": 0.0031,
+      "mean_vy": 0.0001,
+      "mean_vyaw": -0.0237,
+      "vel_tracking_rmse": 0.2495,
+      "peak_torque_nm": 0.1635,
+      "rms_torque_nm": 0.0505,
+      "peak_impact_az": 25.43,
+      "action_rate_rms": 0.0033,
+      "nan_detected": false
+    }
+  ],
+  "summary": {
+    "survival_rate": 1.0,
+    "mean_vel_rmse": 0.127,
+    "max_torque_nm": 0.2318,
+    "max_impact_az": 25.43,
+    "p95_inference_ms": 0.103
+  }
+}

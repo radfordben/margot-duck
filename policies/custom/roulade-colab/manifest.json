@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "name": "roulade-colab",
+  "kind": "episodic",
+  "entry_pose": "standing",
+  "description": "Colab T4 GPU-trained MicroDuck forward somersault (roulade) policy (Mjlab-Roulade-Flat-MicroDuck, 4000 iters / 196.6M steps).",
+  "command": {
+    "encoding": "constant",
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "velocity [vx, vy, vyaw] (zeros if unused)",
+    "head": "4D neck/head deltas in rad (zeros if unused)",
+    "body": "6D body pose deltas (zeros if unused)"
+  },
+  "duration_s": 3.5,
+  "chain": false,
+  "slot": "roulade",
+  "training": {
+    "exported": "2026-11-30T09:14:38Z",
+    "source_file": "policy.onnx"
+  },
+  "eval": {
+    "verdict": "FAIL",
+    "survival_rate": 0.0,
+    "mean_vel_rmse": 0.0,
+    "max_torque_nm": 0.6405,
+    "max_impact_az": 21.06,
+    "p95_inference_ms": 0.137
+  }
+}

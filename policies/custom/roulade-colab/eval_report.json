@@ -1,0 +1,85 @@
+{
+  "policy_path": "exports/roulade-colab/policy.onnx",
+  "suite": "quick",
+  "verdict": "FAIL",
+  "onnx_check": {
+    "path": "exports/roulade-colab/policy.onnx",
+    "size_bytes": 793982,
+    "input_name": "obs",
+    "output_name": "actions",
+    "input_shape": [
+      1,
+      61
+    ],
+    "output_shape": [
+      1,
+      14
+    ],
+    "model_api": 1,
+    "mean_latency_ms": 0.075,
+    "p95_latency_ms": 0.137,
+    "zero_obs_action_norm": 1.572,
+    "passed": true,
+    "errors": []
+  },
+  "safety_gates": {
+    "onnx_contract_ok": true,
+    "no_nan_ok": true,
+    "impact_accel_ok": true,
+    "survival_ok": false,
+    "latency_ok": true,
+    "notes": [
+      "Peak torque 0.640 Nm reaches XL330 firmware saturation (0.641 Nm)",
+      "Falls detected in: stand_still, walk_forward_0.25"
+    ]
+  },
+  "scenarios": [
+    {
+      "name": "stand_still",
+      "seconds": 3.0,
+      "survived": false,
+      "survival_s": 0.26,
+      "reset_occurred": false,
+      "mean_trunk_z": 0.1038,
+      "min_trunk_z": 0.0963,
+      "mean_tilt_deg": 32.32,
+      "max_tilt_deg": 68.83,
+      "mean_vx": 0.0576,
+      "mean_vy": -0.009,
+      "mean_vyaw": -0.1008,
+      "vel_tracking_rmse": 0.0,
+      "peak_torque_nm": 0.6405,
+      "rms_torque_nm": 0.135,
+      "peak_impact_az": 20.01,
+      "action_rate_rms": 0.2034,
+      "nan_detected": false
+    },
+    {
+      "name": "walk_forward_0.25",
+      "seconds": 3.5,
+      "survived": false,
+      "survival_s": 0.26,
+      "reset_occurred": false,
+      "mean_trunk_z": 0.1037,
+      "min_trunk_z": 0.0963,
+      "mean_tilt_deg": 32.12,
+      "max_tilt_deg": 68.09,
+      "mean_vx": 0.0565,
+      "mean_vy": 0.0003,
+      "mean_vyaw": 0.1495,
+      "vel_tracking_rmse": 0.0,
+      "peak_torque_nm": 0.6405,
+      "rms_torque_nm": 0.1321,
+      "peak_impact_az": 21.06,
+      "action_rate_rms": 0.1911,
+      "nan_detected": false
+    }
+  ],
+  "summary": {
+    "survival_rate": 0.0,
+    "mean_vel_rmse": 0.0,
+    "max_torque_nm": 0.6405,
+    "max_impact_az": 21.06,
+    "p95_inference_ms": 0.137
+  }
+}

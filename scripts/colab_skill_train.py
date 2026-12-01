@@ -69,27 +69,27 @@ SKILL_DEFAULTS: dict[str, dict[str, object]] = {
     "one_leg": {
         "use_symmetry": False,  # asymmetric skill: left foot planted, right foot lifted
         "episode_steps": 350,
-        "fall_tilt_deg": 48.0,
+        "fall_tilt_deg": 32.0,
     },
     "hop": {
         "use_symmetry": True,
         "episode_steps": 350,
-        "fall_tilt_deg": 55.0,
+        "fall_tilt_deg": 42.0,
     },
     "sprint": {
         "use_symmetry": True,
         "episode_steps": 500,
-        "fall_tilt_deg": 52.0,
+        "fall_tilt_deg": 45.0,
     },
     "bow": {
         "use_symmetry": True,
         "episode_steps": 250,
-        "fall_tilt_deg": 68.0,
+        "fall_tilt_deg": 65.0,
     },
     "nod_dance": {
         "use_symmetry": False,
         "episode_steps": 250,
-        "fall_tilt_deg": 50.0,
+        "fall_tilt_deg": 45.0,
     },
 }
 
@@ -120,20 +120,20 @@ class RunningNorm(nn.Module):
         self.count.copy_(tot)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        std = torch.sqrt(self.var + self.eps).clamp(min=1e-3)
-        return torch.clamp((x - self.mean) / std, -10.0, 10.0)
+        std = torch.sqrt(self.var + self.eps).clamp(min=1e-4)
+        return (x - self.mean) / std
 
 
 class SkillActorMLP(nn.Module):
-    """61 -> 256 -> 256 -> 128 -> 14 ELU MLP matching MicroDuck 61D/14D contract."""
+    """61 -> 512 -> 256 -> 128 -> 14 ELU MLP matching MicroDuck velstand-colab 61D/14D contract."""
 
     def __init__(self, obs_dim: int = OBS_DIM, act_dim: int = ACT_DIM) -> None:
         super().__init__()
         self.norm = RunningNorm(obs_dim)
         self.net = nn.Sequential(
-            nn.Linear(obs_dim, 256),
+            nn.Linear(obs_dim, 512),
             nn.ELU(),
-            nn.Linear(256, 256),
+            nn.Linear(512, 256),
             nn.ELU(),
             nn.Linear(256, 128),
             nn.ELU(),
@@ -146,15 +146,65 @@ class SkillActorMLP(nn.Module):
         return self.net(self.norm(obs))
 
 
+def load_warm_start_onnx(actor: SkillActorMLP, onnx_path: Path, device: torch.device) -> None:
+    """Copy frozen normalizer & 512-256-128-14 weights from a pretrained MicroDuck ONNX policy."""
+    import onnx
+    from onnx import numpy_helper
+
+    g = onnx.load(str(onnx_path)).graph
+    inits = {i.name: numpy_helper.to_array(i).copy() for i in g.initializer}
+
+    mean_arr = None
+    std_arr = None
+    gemms: list[tuple[np.ndarray, np.ndarray]] = []
+    for node in g.node:
+        if node.op_type == "Sub" and len(node.input) >= 2 and node.input[1] in inits:
+            mean_arr = inits[node.input[1]]
+        elif node.op_type == "Div" and len(node.input) >= 2 and node.input[1] in inits:
+            std_arr = inits[node.input[1]]
+        elif node.op_type == "Gemm":
+            w = inits[node.input[1]]
+            b = inits[node.input[2]]
+            attrs = {a.name: onnx.helper.get_attribute_value(a) for a in node.attribute}
+            if not attrs.get("transB", 0):
+                w = w.T
+            gemms.append((w, b))
+
+    assert mean_arr is not None and std_arr is not None, "ONNX missing baked Sub/Div normalizer"
+    assert len(gemms) == 4, f"Expected 4 Gemm layers, got {len(gemms)}"
+
+    with torch.no_grad():
+        actor.norm.mean.copy_(torch.as_tensor(mean_arr.reshape(1, -1), dtype=torch.float32, device=device))
+        std_t = torch.as_tensor(std_arr.reshape(1, -1), dtype=torch.float32, device=device)
+        actor.norm.var.copy_(torch.clamp(std_t ** 2 - actor.norm.eps, min=1e-8))
+        actor.norm.count.fill_(1e8)
+        for layer_idx, (w, b) in zip((0, 2, 4, 6), gemms, strict=True):
+            lin = actor.net[layer_idx]
+            assert isinstance(lin, nn.Linear)
+            lin.weight.copy_(torch.as_tensor(w, dtype=torch.float32, device=device))
+            lin.bias.copy_(torch.as_tensor(b, dtype=torch.float32, device=device))
+
+    # Assert exact numerical parity against onnxruntime
+    sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    rng = np.random.default_rng(9)
+    tx = rng.standard_normal((8, OBS_DIM)).astype(np.float32) * 0.25
+    with torch.no_grad():
+        py = actor(torch.from_numpy(tx).to(device)).cpu().numpy()
+    oy = np.vstack([sess.run(None, {"obs": tx[i : i + 1]})[0] for i in range(8)])
+    err = float(np.max(np.abs(py - oy)))
+    assert err < 1e-4, f"Warm-start ONNX parity failed: {err}"
+    print(f"[skill] Warm-started 512-256-128 actor from {onnx_path} (ORT parity err={err:.2e})", flush=True)
+
+
 class SkillActorCritic(nn.Module):
     def __init__(self, obs_dim: int = OBS_DIM, act_dim: int = ACT_DIM, log_std_init: float = -0.8) -> None:
         super().__init__()
         self.actor = SkillActorMLP(obs_dim, act_dim)
         self.log_std = nn.Parameter(torch.full((act_dim,), log_std_init))
         self.critic = nn.Sequential(
-            nn.Linear(obs_dim, 256),
+            nn.Linear(obs_dim, 512),
             nn.ELU(),
-            nn.Linear(256, 256),
+            nn.Linear(512, 256),
             nn.ELU(),
             nn.Linear(256, 128),
             nn.ELU(),
@@ -173,14 +223,13 @@ class BakedExportWrapper(nn.Module):
 
     def __init__(self, actor: SkillActorMLP) -> None:
         super().__init__()
-        std = torch.sqrt(actor.norm.var + actor.norm.eps).clamp(min=1e-3)
+        std = torch.sqrt(actor.norm.var + actor.norm.eps).clamp(min=1e-4)
         self.register_buffer("obs_mean", actor.norm.mean.detach().clone())
         self.register_buffer("obs_std", std.detach().clone())
         self.net = copy.deepcopy(actor.net)
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
-        x = torch.clamp((obs - self.obs_mean) / self.obs_std, -10.0, 10.0)
-        return self.net(x)
+        return self.net((obs - self.obs_mean) / self.obs_std)
 
 
 def export_baked_onnx(actor: SkillActorMLP, out_path: Path) -> float:
@@ -370,79 +419,64 @@ class WarpCustomSkillEnv:
         primary_metric = torch.zeros(self.N, device=self.dev)
 
         if self.skill == "one_leg":
-            # Flamingo balance: gate upright/height rewards by lift so standing flat on 2 feet cannot farm reward!
-            ramp = torch.clamp(t_sec / 0.5, 0.0, 1.0)
-            target_r_lift = 0.042 * ramp
+            # Flamingo balance: gate upright/height rewards smoothly by lift + strong horizontal stillness
+            ramp = torch.clamp(t_sec / 0.8, 0.0, 1.0)
+            target_r_lift = 0.030 * ramp
             l_plant = torch.exp(-(fz_l ** 2) / 0.00018)
-            lift_gate = torch.clamp(fz_r / 0.018, 0.05, 1.0) * l_plant
-            rew_lift_linear = 140.0 * torch.clamp(fz_r, 0.0, 0.048) * l_plant
-            rew_lift_target = 3.5 * torch.exp(-((fz_r - target_r_lift) ** 2) / 0.0012) * l_plant
-            both_clean = ((fz_r > 0.022) & left_on).float()
-            rew_hold = 3.5 * both_clean
-            # Gentle flamingo leg tuck guidance: right hip_pitch(+0.45), right knee(+0.75), left hip_roll(-0.14)
-            q_flam_err = (
-                (q_rel[:, 1] + 0.14 * ramp) ** 2
-                + (q_rel[:, 11] - 0.45 * ramp) ** 2
-                + (q_rel[:, 12] - 0.75 * ramp) ** 2
-            )
-            rew_tuck = 2.0 * torch.exp(-q_flam_err / 0.35) * l_plant
-            rew_z = 1.2 * torch.exp(-((trunk_z - 0.118) ** 2) / 0.0008) * lift_gate
-            pen_drift = -0.5 * (pos_xy ** 2).sum(dim=-1)
-            pen_vxy = -0.4 * (lin_vel_b[:, :2] ** 2).sum(dim=-1)
+            lift_gate = (0.20 + 0.80 * torch.clamp(fz_r / 0.018, 0.0, 1.0)) * l_plant
+            rew_lift_linear = 110.0 * torch.clamp(fz_r, 0.0, 0.035) * l_plant
+            rew_lift_target = 3.2 * torch.exp(-((fz_r - target_r_lift) ** 2) / 0.0008) * l_plant
+            both_clean = ((fz_r > 0.018) & left_on).float()
+            rew_hold = 3.0 * both_clean
+            rew_z = 1.4 * torch.exp(-((trunk_z - 0.118) ** 2) / 0.0008) * lift_gate
+            pen_drift = -2.2 * (pos_xy ** 2).sum(dim=-1)
+            pen_vxy = -2.5 * (lin_vel_b[:, :2] ** 2).sum(dim=-1)
             rew = (
                 rew_lift_linear
                 + rew_lift_target
                 + rew_hold
-                + rew_tuck
-                + 2.0 * rew_upright * lift_gate
+                + 2.4 * rew_upright * lift_gate
                 + rew_z
-                + 0.2 * rew_head_calm
+                + 0.3 * rew_head_calm
                 + pen_drift
                 + pen_vxy
-                + pen_rate
+                + pen_rate * 1.5
                 + pen_vel
-                + pen_ang_xy
+                + pen_ang_xy * 1.5
                 + pen_impact
             )
             primary_metric = fz_r
 
         elif self.skill == "hop":
-            # Rhythmic two-foot hop at 1.4 Hz: flight-gated upright reward + pushoff vz + symmetric tuck
-            phase = (t_sec * 1.4) % 1.0
-            in_pushoff = (phase > 0.20) & (phase <= 0.42)
-            in_flight = (phase > 0.35) & (phase < 0.72)
+            # Closed-loop state-based rhythmic two-foot hop (no clock input in 61D obs):
+            # - Zero standing-still floor: upright & vx bonuses are strictly gated by vertical bounce |vz| or air.
+            # - Dense |vz| shaping rewards BOTH crouch-loading (vz < 0) and explosive launch (vz > 0).
+            # - High trunk apex + simultaneous two-foot clearance (min_foot_z) drives real airborne hops.
             min_foot_z = torch.minimum(fz_l, fz_r)
-            both_air = (min_foot_z > 0.012).float()
-            hop_gate = torch.where(in_flight, torch.clamp(min_foot_z / 0.015, 0.10, 1.0), torch.ones_like(min_foot_z))
-            z_target = torch.where(
-                in_flight,
-                torch.full_like(trunk_z, 0.152),
-                torch.full_like(trunk_z, 0.100),
-            )
-            rew_z = 2.4 * torch.exp(-((trunk_z - z_target) ** 2) / 0.0009)
-            rew_push = torch.where(in_pushoff, 4.0 * torch.clamp(vz, 0.0, 0.75), torch.zeros_like(vz))
-            rew_hop = torch.where(
-                in_flight,
-                160.0 * torch.clamp(min_foot_z, 0.0, 0.035) + 3.5 * both_air,
-                1.2 * torch.exp(-((fz_l ** 2 + fz_r ** 2) / 0.00025)),
-            )
-            pen_asym = -15.0 * ((fz_l - fz_r) ** 2)
+            both_air = (min_foot_z > 0.008).float()
+            bounce_gate = torch.clamp(torch.abs(vz) / 0.22 + min_foot_z / 0.008, 0.0, 1.0)
+            rew_bounce_vel = 6.5 * torch.clamp(torch.abs(vz), 0.0, 0.75)
+            rew_trunk_high = 95.0 * torch.clamp(trunk_z - 0.120, 0.0, 0.055)
+            rew_flight = 240.0 * torch.clamp(min_foot_z, 0.0, 0.040) + 4.5 * both_air
+            pen_asym = -24.0 * ((fz_l - fz_r) ** 2)
             vx_err = (lin_vel_b[:, 0] - self.twist_cmd[:, 0]) ** 2
-            rew_vx = 1.0 * torch.exp(-vx_err / 0.05)
-            pen_lat = -1.0 * (lin_vel_b[:, 1] ** 2 + ang_vel_b[:, 2] ** 2)
+            rew_vx = 1.0 * torch.exp(-vx_err / 0.05) * bounce_gate
+            pen_lat = -1.6 * (lin_vel_b[:, 1] ** 2 + ang_vel_b[:, 2] ** 2)
+            pen_drift = -0.8 * (pos_xy[:, 1] ** 2)
             rew = (
-                rew_hop
-                + rew_push
-                + rew_z
+                rew_bounce_vel
+                + rew_trunk_high
+                + rew_flight
                 + rew_vx
-                + 1.8 * rew_upright * hop_gate
-                + 0.2 * rew_head_calm
+                + 2.4 * rew_upright * bounce_gate
+                + 0.25 * rew_head_calm
                 + pen_asym
                 + pen_lat
-                + pen_rate
-                + pen_vel
+                + pen_drift
+                + pen_rate * 0.45
+                + pen_vel * 0.6
                 + pen_ang_xy
-                + pen_impact * 1.2
+                + pen_impact * 1.1
             )
             primary_metric = min_foot_z
 
@@ -459,29 +493,29 @@ class WarpCustomSkillEnv:
             rew_track_vx = torch.where(
                 moving,
                 3.6 * torch.exp(-((vx - cmd_vx) ** 2) / 0.08) * torch.clamp(motion_gate, 0.0, 1.0),
-                1.5 * torch.exp(-(vx ** 2 + vy ** 2) / 0.02),
+                1.8 * torch.exp(-(vx ** 2 + vy ** 2) / 0.02),
             )
-            rew_speed = torch.where(moving, 4.0 * torch.clamp(vx, 0.0, 0.58), torch.zeros_like(vx))
-            rew_yaw = 1.6 * torch.exp(-((vyaw - cmd_vyaw) ** 2) / 0.18)
+            rew_speed = torch.where(moving, 3.8 * torch.clamp(vx, 0.0, 0.58), torch.zeros_like(vx))
+            rew_yaw = 1.8 * torch.exp(-((vyaw - cmd_vyaw) ** 2) / 0.16)
             single_swing = (left_on ^ right_on).float()
             swing_z = torch.maximum(fz_l, fz_r)
             rew_gait = torch.where(
                 moving,
                 2.0 * single_swing * torch.clamp(swing_z / 0.025, 0.0, 1.0),
-                0.8 * (left_on & right_on).float(),
+                1.0 * (left_on & right_on).float(),
             )
-            rew_z = 1.0 * torch.exp(-((trunk_z - 0.116) ** 2) / 0.0007)
-            pen_lat = -1.4 * (vy ** 2) - 0.8 * (vz ** 2)
+            rew_z = 1.2 * torch.exp(-((trunk_z - 0.116) ** 2) / 0.0007)
+            pen_lat = -1.6 * (vy ** 2) - 0.8 * (vz ** 2)
             rew = (
                 rew_track_vx
                 + rew_speed
                 + rew_yaw
                 + rew_gait
-                + 1.8 * rew_upright
+                + 2.2 * rew_upright
                 + rew_z
                 + 0.3 * rew_head_calm
                 + pen_lat
-                + pen_rate
+                + pen_rate * 1.4
                 + pen_vel
                 + pen_ang_xy
                 + pen_impact
@@ -489,7 +523,6 @@ class WarpCustomSkillEnv:
             primary_metric = vx
 
         elif self.skill == "bow":
-            # Polite 4s bow: pitch smoothly to +0.46 rad at t=2s and return upright
             bell = torch.sin(math.pi * torch.clamp(t_sec / 4.0, 0.0, 1.0)) ** 2
             target_pitch = 0.46 * bell
             gx_ref = -torch.sin(target_pitch)
@@ -500,7 +533,6 @@ class WarpCustomSkillEnv:
             primary_metric = -grav[:, 0]
 
         else:  # nod_dance
-            # Rhythmic 1.6 Hz head nod + gentle hip sway with both feet planted
             sway_roll = 0.16 * torch.sin(2.0 * math.pi * 0.8 * t_sec)
             nod_pitch = 0.32 * torch.sin(2.0 * math.pi * 1.6 * t_sec)
             gy_ref = torch.sin(sway_roll)
@@ -512,7 +544,8 @@ class WarpCustomSkillEnv:
             primary_metric = torch.abs(q_rel[:, 6])
 
         fell = (tilt_rad > self.fall_tilt_rad) | (trunk_z < 0.062)
-        rew = (rew - 3.5 * fell.float()) * CTRL_DT
+        # Terminal fall penalty is NOT scaled by CTRL_DT so falling always outweighs short-term reward farming
+        rew = rew * CTRL_DT - 4.0 * fell.float()
 
         self.prev_act.copy_(act_14)
         self.ep_step += 1
@@ -547,8 +580,9 @@ class WarpCustomSkillEnv:
 def main() -> None:
     skill = os.environ.get("MARGOT_SKILL", "one_leg")
     num_envs = int(os.environ.get("MARGOT_NUM_ENVS", "2048"))
-    num_iters = int(os.environ.get("MARGOT_ITERS", "500"))
+    num_iters = int(os.environ.get("MARGOT_ITERS", "140"))
     horizon = int(os.environ.get("MARGOT_HORIZON", "24"))
+    warm_onnx = os.environ.get("MARGOT_WARM_START_ONNX", "")
     run_name = os.environ.get("MARGOT_RUN_NAME", f"colab-{skill}-v1")
     out_dir = Path(os.environ.get("MARGOT_OUT_DIR", f"/content/out/{run_name}"))
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -557,8 +591,14 @@ def main() -> None:
         metrics_path.unlink()
 
     env = WarpCustomSkillEnv(skill=skill, num_envs=num_envs, device="cuda:0")
-    ac = SkillActorCritic().to(env.dev)
-    opt = torch.optim.AdamW(ac.parameters(), lr=3e-4, eps=1e-5)
+    use_warm = bool(warm_onnx and Path(warm_onnx).exists())
+    warm_log_std = -0.95 if skill == "hop" else -1.35
+    ac = SkillActorCritic(log_std_init=warm_log_std if use_warm else -0.8).to(env.dev)
+    if use_warm:
+        load_warm_start_onnx(ac.actor, Path(warm_onnx), env.dev)
+    critic_warmup = 15 if use_warm else 0
+    base_lr = 1.5e-4 if use_warm else 3e-4
+    opt = torch.optim.AdamW(ac.parameters(), lr=base_lr, eps=1e-5)
 
     obs = env.reset_all()
     dev = env.dev
@@ -569,7 +609,7 @@ def main() -> None:
 
     print(
         f"[skill] Starting '{skill}' ({run_name}): N={N}, iters={num_iters}, "
-        f"horizon={horizon}, use_symmetry={env.use_symmetry}",
+        f"horizon={horizon}, use_symmetry={env.use_symmetry}, warm_start={use_warm}",
         flush=True,
     )
 
@@ -585,7 +625,8 @@ def main() -> None:
 
         with torch.no_grad():
             for t in range(horizon):
-                ac.actor.norm.update(obs)
+                if not use_warm:
+                    ac.actor.norm.update(obs)
                 mean, std, val = ac.act_dist(obs)
                 dist = torch.distributions.Normal(mean, std)
                 act = dist.sample()
@@ -635,9 +676,9 @@ def main() -> None:
 
         batch_size = b_obs.shape[0]
         mb_size = batch_size // 4
-        lr_now = 3e-4 * (0.15 + 0.85 * 0.5 * (1.0 + math.cos(math.pi * it / max(1, num_iters))))
+        lr_now = base_lr * (0.15 + 0.85 * 0.5 * (1.0 + math.cos(math.pi * it / max(1, num_iters))))
         for pg in opt.param_groups:
-            pg["lr"] = lr_now
+            pg["lr"] = 3e-4 if it < critic_warmup else lr_now
 
         v_loss_val, p_loss_val = 0.0, 0.0
         for _ in range(4):
@@ -645,22 +686,26 @@ def main() -> None:
             for start in range(0, batch_size, mb_size):
                 idx = perm[start : start + mb_size]
                 mean, std, val = ac.act_dist(b_obs[idx])
-                dist = torch.distributions.Normal(mean, std)
-                new_logp = dist.log_prob(b_act[idx]).sum(dim=-1)
-                ratio = torch.exp(new_logp - b_logp[idx])
-                surr1 = ratio * b_adv[idx]
-                surr2 = torch.clamp(ratio, 0.8, 1.2) * b_adv[idx]
-                p_loss = -torch.min(surr1, surr2).mean()
                 v_loss = 0.5 * ((val - b_ret[idx]) ** 2).mean()
-                ent = dist.entropy().sum(dim=-1).mean()
-                loss = p_loss + 0.5 * v_loss - 0.005 * ent
+                if it < critic_warmup:
+                    loss = v_loss
+                    p_loss_val = 0.0
+                else:
+                    dist = torch.distributions.Normal(mean, std)
+                    new_logp = dist.log_prob(b_act[idx]).sum(dim=-1)
+                    ratio = torch.exp(new_logp - b_logp[idx])
+                    surr1 = ratio * b_adv[idx]
+                    surr2 = torch.clamp(ratio, 0.8, 1.2) * b_adv[idx]
+                    p_loss = -torch.min(surr1, surr2).mean()
+                    ent = dist.entropy().sum(dim=-1).mean()
+                    loss = p_loss + 0.5 * v_loss - 0.004 * ent
+                    p_loss_val = float(p_loss.item())
 
                 opt.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(ac.parameters(), 1.0)
                 opt.step()
                 v_loss_val = float(v_loss.item())
-                p_loss_val = float(p_loss.item())
 
         total_steps += horizon * N
         wall_s = time.perf_counter() - t_start

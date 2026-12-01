@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "name": "hop-colab",
+  "kind": "episodic",
+  "entry_pose": "standing",
+  "description": "Colab T4 warm-started bounding hop prototype (SIM-ONLY WARN: 8/9 full BAM M6; 14 two-foot hops to 33.8 mm clearance in 5s, bounds forward at ~0.45 m/s with neck tucked, peak |az| 90.8 m/s^2, fell on latency_0ms).",
+  "command": {
+    "encoding": "constant",
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "velocity [vx, vy, vyaw] (zeros if unused)",
+    "head": "4D neck/head deltas in rad (zeros if unused)",
+    "body": "6D body pose deltas (zeros if unused)"
+  },
+  "duration_s": 5.0,
+  "chain": false,
+  "training": {
+    "exported": "2026-12-01T08:22:12Z",
+    "source_file": "policy.onnx"
+  },
+  "eval": {
+    "verdict": "WARN",
+    "survival_rate": 0.889,
+    "mean_vel_rmse": 0.6625,
+    "max_torque_nm": 0.6405,
+    "max_impact_az": 90.81,
+    "p95_inference_ms": 0.181
+  }
+}

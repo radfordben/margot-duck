@@ -1,0 +1,28 @@
+{
+  "run_name": "colab-one-leg-v3",
+  "skill": "one_leg",
+  "task_id": "MargotWarp-one_leg-Backlash-MicroDuck",
+  "num_envs": 2048,
+  "max_iterations": 140,
+  "total_steps": 6881280,
+  "use_symmetry": false,
+  "wall_seconds": 817.5,
+  "onnx_parity_err": 2.384185791015625e-07,
+  "final_metrics": {
+    "iteration": 139,
+    "step": 6881280,
+    "skill": "one_leg",
+    "ep_rew_mean": 38.938,
+    "primary_metric": 0.0199,
+    "fall_rate": 0.00053,
+    "mean_tilt_deg": 8.99,
+    "mean_vx": -0.036,
+    "right_lift_mm": 19.87,
+    "policy_std": 0.2568,
+    "value_loss": 0.59556,
+    "surrogate_loss": -0.0124,
+    "steps_per_sec": 8418.0,
+    "wall_s": 817.4
+  },
+  "checkpoint": "model_139.pt"
+}

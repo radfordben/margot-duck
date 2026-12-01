@@ -1,0 +1,28 @@
+{
+  "run_name": "colab-sprint-v2",
+  "skill": "sprint",
+  "task_id": "MargotWarp-sprint-Backlash-MicroDuck",
+  "num_envs": 2048,
+  "max_iterations": 110,
+  "total_steps": 5406720,
+  "use_symmetry": true,
+  "wall_seconds": 562.2,
+  "onnx_parity_err": 7.152557373046875e-07,
+  "final_metrics": {
+    "iteration": 109,
+    "step": 5406720,
+    "skill": "sprint",
+    "ep_rew_mean": 80.715,
+    "primary_metric": 0.3529,
+    "fall_rate": 0.00012,
+    "mean_tilt_deg": 5.08,
+    "mean_vx": 0.353,
+    "right_lift_mm": 10.57,
+    "policy_std": 0.2635,
+    "value_loss": 0.55162,
+    "surrogate_loss": 0.07459,
+    "steps_per_sec": 9618.0,
+    "wall_s": 562.1
+  },
+  "checkpoint": "model_109.pt"
+}

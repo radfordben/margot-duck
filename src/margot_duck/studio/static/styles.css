@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #111316;
   --surface: #181b20;
   --surface-elevated: #20242b;
@@ -35,10 +36,18 @@ html, body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
+  accent-color: var(--accent);
+  scrollbar-color: #485160 var(--bg);
+  scrollbar-width: auto;
   font-family: var(--font-sans);
   font-size: 13.5px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgba(232, 155, 45, 0.34);
+  color: var(--text);
 }
 
 button, input, select, textarea {
@@ -47,10 +56,41 @@ button, input, select, textarea {
   color: inherit;
 }
 
+:where(a:any-link, button, input, select, textarea, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--accent-hover);
+  outline-offset: 2px;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus-visible {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 200;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: #111316;
+  font-weight: 600;
+  text-decoration: none;
+}
+
 .app-shell {
   display: grid;
   grid-template-columns: 228px 1fr;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -196,6 +236,7 @@ button, input, select, textarea {
   flex-direction: column;
   min-width: 0;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -314,7 +355,8 @@ button, input, select, textarea {
 }
 
 .btn-xs {
-  padding: 3px 7px;
+  padding: 4px 8px;
+  min-block-size: 24px;
   font-size: 11px;
 }
 
@@ -504,6 +546,16 @@ button, input, select, textarea {
 
 .dock-pane { display: none; flex-direction: column; gap: 14px; }
 .dock-pane.active { display: flex; }
+.dock-pane[hidden] { display: none; }
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  min-block-size: 24px;
+}
 
 .section-block {
   display: flex;
@@ -539,8 +591,7 @@ select, input[type="text"], input[type="number"] {
   width: 100%;
 }
 
-select:focus, input:focus {
-  outline: none;
+select:focus-visible, input:focus-visible {
   border-color: var(--accent);
 }
 
@@ -724,7 +775,8 @@ input[type="range"] {
   flex-wrap: wrap;
 }
 
-.panel-header h2 {
+.panel-header h2,
+.panel-header h3 {
   margin: 0;
   font-family: var(--font-display);
   font-size: 15px;
@@ -745,6 +797,8 @@ input[type="range"] {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 380px;
 }
 
 .policy-media {
@@ -942,6 +996,7 @@ input[type="range"] {
 }
 
 .code-block {
+  margin: 0;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -952,6 +1007,14 @@ input[type="range"] {
   overflow-x: auto;
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+.checklist {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
 }
 
 /* SVG Chart */
@@ -968,29 +1031,31 @@ input[type="range"] {
   display: block;
 }
 
-/* Modal Lightbox */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(8, 10, 13, 0.82);
-  backdrop-filter: blur(4px);
-  display: none;
-  place-items: center;
-  z-index: 90;
-  padding: 24px;
+/* Native Modal Dialog */
+.modal-dialog {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  max-width: min(960px, calc(100vw - 32px));
+  width: 100%;
+  max-height: 90vh;
+  max-height: 90dvh;
+  overflow: visible;
 }
 
-.modal-backdrop.open {
-  display: grid;
+.modal-dialog::backdrop {
+  background: rgba(8, 10, 13, 0.82);
+  backdrop-filter: blur(4px);
 }
 
 .modal-card {
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  max-width: 960px;
   width: 100%;
   max-height: 90vh;
+  max-height: 90dvh;
   overflow: auto;
   padding: 16px 18px;
   display: flex;
@@ -998,10 +1063,11 @@ input[type="range"] {
   gap: 12px;
 }
 
+/* Top-Layer Accessible Toast */
 .toast {
   position: fixed;
-  bottom: 18px;
-  right: 18px;
+  inset: auto 18px 18px auto;
+  margin: 0;
   background: var(--surface-elevated);
   border: 1px solid var(--accent);
   color: var(--text);
@@ -1015,9 +1081,17 @@ input[type="range"] {
   transition: opacity 150ms ease, transform 150ms ease;
 }
 
-.toast.show {
+.toast.show,
+.toast:popover-open {
   opacity: 1;
   transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
 
 @media (max-width: 1024px) {
@@ -1037,7 +1111,7 @@ input[type="range"] {
   .nav-label, .sidebar-footer { display: none; }
   .view-panel.sim-layout.active {
     grid-template-columns: 1fr;
-    grid-template-rows: 58vh 1fr;
+    grid-template-rows: 58dvh 1fr;
   }
   .companion-grid {
     grid-template-columns: 1fr;

@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MargotDuck Hub — MicroDuck Simulation, Policies, Training &amp; Companion</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Simulation | MargotDuck Hub</title>
   <meta name="description" content="Mission control hub for Pollen Robotics MicroDuck: 50 Hz BAM M6 3D simulator, 21-emotion S0 deck, autonomous companion, policy catalog, training curves, and hardware deployment." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -19,9 +19,10 @@
   </script>
 </head>
 <body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main workspace</a>
   <div class="app-shell">
     <!-- Left Navigation Rail -->
-    <aside class="sidebar" aria-label="Primary navigation">
+    <aside class="sidebar">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">M</div>
         <div>
@@ -30,25 +31,25 @@
         </div>
       </div>
 
-      <nav class="nav-group">
-        <div class="nav-label">Workspaces</div>
-        <button class="nav-btn active" id="nav-sim" data-view="sim">
+      <nav class="nav-group" aria-label="Workspaces">
+        <div class="nav-label" aria-hidden="true">Workspaces</div>
+        <button type="button" class="nav-btn active" id="nav-sim" data-view="sim" aria-current="page">
           <span>3D Simulation</span>
           <span class="nav-badge" id="badge-sim-fps">50 Hz</span>
         </button>
-        <button class="nav-btn" id="nav-companion" data-view="companion">
+        <button type="button" class="nav-btn" id="nav-companion" data-view="companion">
           <span>Companion Brain</span>
           <span class="nav-badge" id="badge-companion-mode">Manual</span>
         </button>
-        <button class="nav-btn" id="nav-policies" data-view="policies">
+        <button type="button" class="nav-btn" id="nav-policies" data-view="policies">
           <span>Policy Library</span>
           <span class="nav-badge" id="badge-policies">0</span>
         </button>
-        <button class="nav-btn" id="nav-training" data-view="training">
+        <button type="button" class="nav-btn" id="nav-training" data-view="training">
           <span>Training &amp; Runs</span>
           <span class="nav-badge" id="badge-runs">0</span>
         </button>
-        <button class="nav-btn" id="nav-hardware" data-view="hardware">
+        <button type="button" class="nav-btn" id="nav-hardware" data-view="hardware">
           <span>Hardware &amp; Deploy</span>
           <span class="nav-badge" id="badge-hw">Sim</span>
         </button>
@@ -56,7 +57,7 @@
 
       <div class="sidebar-footer">
         <div class="status-row">
-          <span><span class="dot" id="ws-dot"></span><span id="ws-label">Connecting</span></span>
+          <span><span class="dot" id="ws-dot" aria-hidden="true"></span><span id="ws-label">Connecting</span></span>
           <span style="font-family:var(--font-mono);color:var(--text-muted);" id="side-clock">0.0s</span>
         </div>
         <div class="status-row">
@@ -74,7 +75,7 @@
     <div class="main-col">
       <header class="topbar">
         <div class="topbar-left">
-          <div class="view-heading" id="topbar-title">3D Simulation &amp; Telemetry</div>
+          <h2 class="view-heading" id="topbar-title">3D Simulation &amp; Telemetry</h2>
           <div class="topbar-stats">
             <div class="stat-chip">Tilt <strong id="top-tilt">0.0°</strong></div>
             <div class="stat-chip">Peak τ <strong id="top-torque">0.00 Nm</strong></div>
@@ -83,47 +84,48 @@
           </div>
         </div>
         <div class="topbar-actions">
-          <select id="sel-sim-speed" style="width:auto;padding:5px 8px;font-size:11.5px;font-family:var(--font-mono);" title="MuJoCo simulation speed">
+          <label for="sel-sim-speed" class="visually-hidden">MuJoCo simulation speed</label>
+          <select id="sel-sim-speed" style="width:auto;padding:5px 8px;font-size:11.5px;font-family:var(--font-mono);">
             <option value="0.25">0.25x</option>
             <option value="0.5">0.5x</option>
             <option value="1.0" selected>1.0x</option>
             <option value="2.0">2.0x</option>
           </select>
-          <button class="btn btn-sm" id="btn-pause-sim">Pause</button>
-          <button class="btn btn-sm" id="btn-step-sim" title="Advance exactly 1 MuJoCo control step (+20 ms)">Step +20ms</button>
-          <button class="btn btn-sm" id="btn-audio-toggle" title="Toggle synthesized duck quacks">Quack: On</button>
-          <button class="btn btn-sm btn-primary" id="btn-quick-reset">Reset</button>
+          <button type="button" class="btn btn-sm" id="btn-pause-sim" aria-pressed="false">Pause</button>
+          <button type="button" class="btn btn-sm" id="btn-step-sim" aria-label="Step simulation forward 20 milliseconds">Step +20ms</button>
+          <button type="button" class="btn btn-sm" id="btn-audio-toggle" aria-pressed="true">Quack: On</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-quick-reset">Reset</button>
         </div>
       </header>
 
-      <main class="view-container">
+      <main class="view-container" id="main-content" tabindex="-1">
         <!-- VIEW 1: 3D SIMULATION & TELEMETRY -->
-        <section class="view-panel sim-layout active" id="view-sim" aria-label="3D Simulation">
+        <section class="view-panel sim-layout active" id="view-sim" aria-labelledby="topbar-title">
           <div class="sim-stage-col">
             <div class="viewport-wrap" id="viewport-wrap">
-              <canvas id="viewport-canvas"></canvas>
+              <canvas id="viewport-canvas" role="img" aria-label="Interactive 3D MicroDuck MuJoCo simulation viewport"></canvas>
 
               <div class="viewport-hud-top">
-                <div class="hud-group" style="max-width:72%;">
-                  <button class="hud-btn active" data-cam="orbit">Orbit</button>
-                  <button class="hud-btn" data-cam="follow">Follow</button>
-                  <button class="hud-btn" data-cam="front">Front</button>
-                  <button class="hud-btn" data-cam="side">Side</button>
-                  <button class="hud-btn" data-cam="top">Top</button>
-                  <button class="hud-btn active" data-vis="contacts" title="MuJoCo contact points and ground reaction force arrows">GRF</button>
-                  <button class="hud-btn active" data-vis="com" title="Center of mass sphere and support polygon">CoM</button>
-                  <button class="hud-btn" data-vis="axes" title="Actuated joint rotation axes">Axes</button>
-                  <button class="hud-btn" data-vis="collisions" title="MuJoCo collision primitive hulls">Collisions</button>
-                  <button class="hud-btn" data-vis="xray" title="Transparent visual shell (mjVIS_TRANSPARENT)">X-Ray</button>
-                  <button class="hud-btn" data-vis="wireframe" title="Wireframe mesh rendering (mjRND_WIREFRAME)">Wire</button>
-                  <button class="hud-btn" data-vis="tof" title="3D VL53L5CX 8x8 ToF depth ray cone">ToF 3D</button>
-                  <button class="hud-btn active" data-vis="trail" title="Trunk path trajectory trail">Trail</button>
-                  <button class="hud-btn" id="btn-waypoint-mode" title="Click floor to command Companion follow waypoint">Follow Click: Off</button>
+                <div class="hud-group" role="toolbar" aria-label="Camera and MuJoCo overlays" style="max-width:72%;">
+                  <button type="button" class="hud-btn active" data-cam="orbit" aria-pressed="true">Orbit</button>
+                  <button type="button" class="hud-btn" data-cam="follow" aria-pressed="false">Follow</button>
+                  <button type="button" class="hud-btn" data-cam="front" aria-pressed="false">Front</button>
+                  <button type="button" class="hud-btn" data-cam="side" aria-pressed="false">Side</button>
+                  <button type="button" class="hud-btn" data-cam="top" aria-pressed="false">Top</button>
+                  <button type="button" class="hud-btn active" data-vis="contacts" aria-pressed="true" aria-label="Toggle MuJoCo contact points and ground reaction force arrows">GRF</button>
+                  <button type="button" class="hud-btn active" data-vis="com" aria-pressed="true" aria-label="Toggle center of mass sphere and support polygon">CoM</button>
+                  <button type="button" class="hud-btn" data-vis="axes" aria-pressed="false" aria-label="Toggle actuated joint rotation axes">Axes</button>
+                  <button type="button" class="hud-btn" data-vis="collisions" aria-pressed="false" aria-label="Toggle MuJoCo collision primitive hulls">Collisions</button>
+                  <button type="button" class="hud-btn" data-vis="xray" aria-pressed="false" aria-label="Toggle transparent visual shell">X-Ray</button>
+                  <button type="button" class="hud-btn" data-vis="wireframe" aria-pressed="false" aria-label="Toggle wireframe mesh rendering">Wire</button>
+                  <button type="button" class="hud-btn" data-vis="tof" aria-pressed="false" aria-label="Toggle 3D VL53L5CX time-of-flight depth ray cone">ToF 3D</button>
+                  <button type="button" class="hud-btn active" data-vis="trail" aria-pressed="true" aria-label="Toggle trunk path trajectory trail">Trail</button>
+                  <button type="button" class="hud-btn" id="btn-waypoint-mode" aria-pressed="false">Follow Click: Off</button>
                 </div>
-                <div class="hud-group">
-                  <button class="hud-btn" id="btn-mujoco-snap" title="Render pixel-exact native MuJoCo MjvOption inspector frame">MuJoCo Snap</button>
-                  <button class="hud-btn" id="btn-render-mp4" title="Render annotated MuJoCo MP4 + 3x3 contact sheet">Render MP4</button>
-                  <button class="hud-btn" id="btn-record-canvas">Rec WebM</button>
+                <div class="hud-group" role="toolbar" aria-label="Capture and native MuJoCo rendering">
+                  <button type="button" class="hud-btn" id="btn-mujoco-snap">MuJoCo Snap</button>
+                  <button type="button" class="hud-btn" id="btn-render-mp4">Render MP4</button>
+                  <button type="button" class="hud-btn" id="btn-record-canvas" aria-pressed="false">Rec WebM</button>
                   <div class="hud-pill" id="hud-grf-pill">GRF 0.0 N</div>
                   <div class="hud-pill" id="hud-feet-pill">L● R●</div>
                 </div>
@@ -144,118 +146,118 @@
                   <span style="color:#3fb97c;">■ Forward Vel Vx (m/s)</span>
                 </div>
               </div>
-              <canvas id="scope-canvas"></canvas>
+              <canvas id="scope-canvas" role="img" aria-label="Live 50 Hz oscilloscope plotting tilt, peak torque, and forward velocity"></canvas>
             </div>
           </div>
 
-          <aside class="sim-dock">
-            <div class="dock-tabs">
-              <button class="dock-tab active" data-dock="controls">Controls</button>
-              <button class="dock-tab" data-dock="mujoco">MuJoCo Vis</button>
-              <button class="dock-tab" data-dock="emotions">S0 21</button>
-              <button class="dock-tab" data-dock="sensors">Sensors</button>
+          <aside class="sim-dock" aria-label="Simulation inspector">
+            <div class="dock-tabs" role="tablist" aria-label="Inspector sections">
+              <button type="button" class="dock-tab active" id="tab-controls" role="tab" aria-selected="true" aria-controls="dock-controls" data-dock="controls">Controls</button>
+              <button type="button" class="dock-tab" id="tab-mujoco" role="tab" aria-selected="false" aria-controls="dock-mujoco" tabindex="-1" data-dock="mujoco">MuJoCo Vis</button>
+              <button type="button" class="dock-tab" id="tab-emotions" role="tab" aria-selected="false" aria-controls="dock-emotions" tabindex="-1" data-dock="emotions">S0 21</button>
+              <button type="button" class="dock-tab" id="tab-sensors" role="tab" aria-selected="false" aria-controls="dock-sensors" tabindex="-1" data-dock="sensors">Sensors</button>
             </div>
 
             <div class="dock-body">
               <!-- Dock Pane 1: Controls -->
-              <div class="dock-pane active" id="dock-controls">
+              <div class="dock-pane active" id="dock-controls" role="tabpanel" aria-labelledby="tab-controls">
                 <div class="section-block">
                   <div class="section-title">
-                    <span>Hot-Swap ONNX Policy</span>
-                    <button class="btn btn-xs" id="btn-refresh-policies">Refresh</button>
+                    <label for="policy-select">Hot-Swap ONNX Policy</label>
+                    <button type="button" class="btn btn-xs" id="btn-refresh-policies">Refresh</button>
                   </div>
                   <select id="policy-select"></select>
-                  <button class="btn btn-primary btn-sm" id="btn-load-policy">Load Into Live Sim</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-load-policy">Load Into Live Sim</button>
                 </div>
 
                 <div class="section-block">
                   <div class="section-title">
                     <span>Velocity Teleop</span>
-                    <button class="btn btn-xs" id="btn-zero-twist">Stop</button>
+                    <button type="button" class="btn btn-xs" id="btn-zero-twist">Stop</button>
                   </div>
                   <div class="slider-row">
-                    <span>Vx (m/s)</span>
+                    <label for="sl-vx">Vx (m/s)</label>
                     <input type="range" id="sl-vx" min="-0.40" max="0.40" step="0.02" value="0" />
-                    <output id="out-vx">0.00</output>
+                    <output id="out-vx" for="sl-vx">0.00</output>
                   </div>
                   <div class="slider-row">
-                    <span>Vy (m/s)</span>
+                    <label for="sl-vy">Vy (m/s)</label>
                     <input type="range" id="sl-vy" min="-0.30" max="0.30" step="0.02" value="0" />
-                    <output id="out-vy">0.00</output>
+                    <output id="out-vy" for="sl-vy">0.00</output>
                   </div>
                   <div class="slider-row">
-                    <span>Yaw (r/s)</span>
+                    <label for="sl-vyaw">Yaw (r/s)</label>
                     <input type="range" id="sl-vyaw" min="-1.00" max="1.00" step="0.05" value="0" />
-                    <output id="out-vyaw">0.00</output>
+                    <output id="out-vyaw" for="sl-vyaw">0.00</output>
                   </div>
                 </div>
 
                 <div class="section-block">
                   <div class="section-title"><span>Disturbance &amp; Forced Spawns</span></div>
                   <div class="btn-grid">
-                    <button class="btn btn-sm" id="btn-push-side">Lateral Shove</button>
-                    <button class="btn btn-sm" id="btn-push-hard">Hard Shove</button>
+                    <button type="button" class="btn btn-sm" id="btn-push-side">Lateral Shove</button>
+                    <button type="button" class="btn btn-sm" id="btn-push-hard">Hard Shove</button>
                   </div>
                   <div class="btn-grid">
-                    <button class="btn btn-sm" data-spawn="standing">Spawn Standing</button>
-                    <button class="btn btn-sm" data-spawn="sitting">Spawn Sitting</button>
-                    <button class="btn btn-sm btn-danger" data-spawn="face_down">Spawn Face Down</button>
-                    <button class="btn btn-sm btn-danger" data-spawn="face_up">Spawn Face Up</button>
+                    <button type="button" class="btn btn-sm" data-spawn="standing">Spawn Standing</button>
+                    <button type="button" class="btn btn-sm" data-spawn="sitting">Spawn Sitting</button>
+                    <button type="button" class="btn btn-sm btn-danger" data-spawn="face_down">Spawn Face Down</button>
+                    <button type="button" class="btn btn-sm btn-danger" data-spawn="face_up">Spawn Face Up</button>
                   </div>
                 </div>
 
                 <div class="section-block">
                   <div class="section-title"><span>BAM M6 Hardware Fidelity</span></div>
-                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                  <label class="toggle-row" for="chk-backlash">
                     <span>±1° Gear Backlash Play</span>
                     <input type="checkbox" id="chk-backlash" />
                   </label>
                   <div class="slider-row">
-                    <span>LiPo (V)</span>
+                    <label for="sl-vin">LiPo (V)</label>
                     <input type="range" id="sl-vin" min="6.6" max="8.4" step="0.1" value="7.4" />
-                    <output id="out-vin">7.4V</output>
+                    <output id="out-vin" for="sl-vin">7.4V</output>
                   </div>
                 </div>
               </div>
 
               <!-- Dock Pane 2: MuJoCo Physics Visualization -->
-              <div class="dock-pane" id="dock-mujoco">
+              <div class="dock-pane" id="dock-mujoco" role="tabpanel" aria-labelledby="tab-mujoco" hidden>
                 <div class="section-block">
                   <div class="section-title">
                     <span>Live 60 FPS Physics Overlays</span>
-                    <button class="btn btn-xs" id="btn-clear-trail">Clear Trail</button>
+                    <button type="button" class="btn btn-xs" id="btn-clear-trail">Clear Trail</button>
                   </div>
-                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                  <label class="toggle-row" for="vis-chk-contacts">
                     <span>Contact Points &amp; GRF Force Arrows</span>
-                    <input type="checkbox" data-vis-chk="contacts" checked />
+                    <input type="checkbox" id="vis-chk-contacts" data-vis-chk="contacts" checked />
                   </label>
-                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                  <label class="toggle-row" for="vis-chk-com">
                     <span>Center of Mass &amp; Support Polygon</span>
-                    <input type="checkbox" data-vis-chk="com" checked />
+                    <input type="checkbox" id="vis-chk-com" data-vis-chk="com" checked />
                   </label>
-                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                  <label class="toggle-row" for="vis-chk-axes">
                     <span>14 Joint Rotation Axes</span>
-                    <input type="checkbox" data-vis-chk="axes" />
+                    <input type="checkbox" id="vis-chk-axes" data-vis-chk="axes" />
                   </label>
-                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                  <label class="toggle-row" for="vis-chk-collisions">
                     <span>MuJoCo Collision Hulls</span>
-                    <input type="checkbox" data-vis-chk="collisions" />
+                    <input type="checkbox" id="vis-chk-collisions" data-vis-chk="collisions" />
                   </label>
-                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                  <label class="toggle-row" for="vis-chk-xray">
                     <span>X-Ray Transparent Shell</span>
-                    <input type="checkbox" data-vis-chk="xray" />
+                    <input type="checkbox" id="vis-chk-xray" data-vis-chk="xray" />
                   </label>
-                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                  <label class="toggle-row" for="vis-chk-wireframe">
                     <span>Wireframe Meshes</span>
-                    <input type="checkbox" data-vis-chk="wireframe" />
+                    <input type="checkbox" id="vis-chk-wireframe" data-vis-chk="wireframe" />
                   </label>
-                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                  <label class="toggle-row" for="vis-chk-tof">
                     <span>VL53L5CX 3D ToF Ray Cone</span>
-                    <input type="checkbox" data-vis-chk="tof" />
+                    <input type="checkbox" id="vis-chk-tof" data-vis-chk="tof" />
                   </label>
-                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                  <label class="toggle-row" for="vis-chk-trail">
                     <span>Trunk Path Trajectory Trail</span>
-                    <input type="checkbox" data-vis-chk="trail" checked />
+                    <input type="checkbox" id="vis-chk-trail" data-vis-chk="trail" checked />
                   </label>
                 </div>
 
@@ -273,14 +275,14 @@
                   <div class="section-title"><span>Native MuJoCo MjvOption Renderer</span></div>
                   <div style="font-size:11.5px;color:var(--text-muted);">Render pixel-identical frames straight from <code>mujoco.Renderer</code> with Inertia Ellipsoids, Convex Hulls, and Contact Force vectors.</div>
                   <div class="btn-grid">
-                    <button class="btn btn-primary btn-sm" id="btn-dock-mujoco-snap">Open Native Inspector</button>
-                    <button class="btn btn-sm" id="btn-dock-render-mp4">Render 4s MP4 + Sheet</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btn-dock-mujoco-snap">Open Native Inspector</button>
+                    <button type="button" class="btn btn-sm" id="btn-dock-render-mp4">Render 4s MP4 + Sheet</button>
                   </div>
                 </div>
               </div>
 
               <!-- Dock Pane 3: S0 21-Emotion Deck -->
-              <div class="dock-pane" id="dock-emotions">
+              <div class="dock-pane" id="dock-emotions" role="tabpanel" aria-labelledby="tab-emotions" hidden>
                 <div class="section-block">
                   <div class="section-title">
                     <span>Unified S0 Gait/Emote Gate</span>
@@ -304,8 +306,8 @@
                 </div>
               </div>
 
-              <!-- Dock Pane 3: Sensors & Joints -->
-              <div class="dock-pane" id="dock-sensors">
+              <!-- Dock Pane 4: Sensors & Joints -->
+              <div class="dock-pane" id="dock-sensors" role="tabpanel" aria-labelledby="tab-sensors" hidden>
                 <div class="section-block">
                   <div class="section-title">
                     <span>VL53L5CX 8×8 ToF Depth (m)</span>
@@ -354,8 +356,8 @@
             <div class="companion-grid">
               <div class="panel-card">
                 <div class="panel-header">
-                  <h2>Tamagotchi Vitals</h2>
-                  <button class="btn btn-sm btn-primary" id="btn-comp-auto">Enable Autonomous</button>
+                  <h3>Tamagotchi Vitals</h3>
+                  <button type="button" class="btn btn-sm btn-primary" id="btn-comp-auto" aria-pressed="false">Enable Autonomous</button>
                 </div>
 
                 <div class="section-block" style="border:none;padding:0;gap:10px;">
@@ -379,42 +381,43 @@
 
                 <div class="section-title" style="margin-top:6px;"><span>Quick Interactions</span></div>
                 <div class="btn-grid">
-                  <button class="btn btn-sm" data-interact="pet">Pet Margot</button>
-                  <button class="btn btn-sm" data-interact="treat">Give Treat</button>
-                  <button class="btn btn-sm" data-interact="summon">Summon Home</button>
-                  <button class="btn btn-sm" data-interact="reset">Reset Vitals</button>
+                  <button type="button" class="btn btn-sm" data-interact="pet">Pet Margot</button>
+                  <button type="button" class="btn btn-sm" data-interact="treat">Give Treat</button>
+                  <button type="button" class="btn btn-sm" data-interact="summon">Summon Home</button>
+                  <button type="button" class="btn btn-sm" data-interact="reset">Reset Vitals</button>
                 </div>
 
                 <div class="section-title" style="margin-top:6px;"><span>Target Waypoint</span></div>
                 <div class="btn-grid">
-                  <button class="btn btn-sm" id="btn-target-ahead">Walk to (1.2, 0.0)</button>
-                  <button class="btn btn-sm" id="btn-target-clear">Clear Waypoint</button>
+                  <button type="button" class="btn btn-sm" id="btn-target-ahead">Walk to (1.2, 0.0)</button>
+                  <button type="button" class="btn btn-sm" id="btn-target-clear">Clear Waypoint</button>
                 </div>
               </div>
 
               <div style="display:flex;flex-direction:column;gap:16px;">
                 <div class="panel-card">
                   <div class="panel-header">
-                    <h2>Voice &amp; Natural-Language Console</h2>
-                    <button class="btn btn-sm" id="btn-voice-mic">Hold / Click Mic</button>
+                    <h3>Voice &amp; Natural-Language Console</h3>
+                    <button type="button" class="btn btn-sm" id="btn-voice-mic">Hold / Click Mic</button>
                   </div>
 
                   <div class="prompt-chips" id="prompt-chips">
-                    <button class="chip-btn" data-prompt="Be excited!">Be excited!</button>
-                    <button class="chip-btn" data-prompt="Do a somersault">Somersault</button>
-                    <button class="chip-btn" data-prompt="Kick the ball">Kick</button>
-                    <button class="chip-btn" data-prompt="Sit down">Sit down</button>
-                    <button class="chip-btn" data-prompt="Balance on one leg">One leg</button>
-                    <button class="chip-btn" data-prompt="Do a hop">Hop</button>
-                    <button class="chip-btn" data-prompt="Sprint forward">Sprint</button>
-                    <button class="chip-btn" data-prompt="Good duck, have a treat">Good duck</button>
-                    <button class="chip-btn" data-prompt="Walk forward">Walk forward</button>
-                    <button class="chip-btn" data-prompt="Stop">Stop</button>
+                    <button type="button" class="chip-btn" data-prompt="Be excited!">Be excited!</button>
+                    <button type="button" class="chip-btn" data-prompt="Do a somersault">Somersault</button>
+                    <button type="button" class="chip-btn" data-prompt="Kick the ball">Kick</button>
+                    <button type="button" class="chip-btn" data-prompt="Sit down">Sit down</button>
+                    <button type="button" class="chip-btn" data-prompt="Balance on one leg">One leg</button>
+                    <button type="button" class="chip-btn" data-prompt="Do a hop">Hop</button>
+                    <button type="button" class="chip-btn" data-prompt="Sprint forward">Sprint</button>
+                    <button type="button" class="chip-btn" data-prompt="Good duck, have a treat">Good duck</button>
+                    <button type="button" class="chip-btn" data-prompt="Walk forward">Walk forward</button>
+                    <button type="button" class="chip-btn" data-prompt="Stop">Stop</button>
                   </div>
 
-                  <div class="chat-box" id="comp-chat-box"></div>
+                  <div class="chat-box" id="comp-chat-box" role="log" aria-live="polite" aria-label="Companion conversation"></div>
 
                   <form class="chat-input-row" id="comp-chat-form">
+                    <label for="comp-chat-input" class="visually-hidden">Message Margot</label>
                     <input type="text" id="comp-chat-input" placeholder="Tell Margot an emotion, trick, or direction..." autocomplete="off" />
                     <button class="btn btn-primary" type="submit">Send</button>
                   </form>
@@ -422,7 +425,7 @@
 
                 <div class="panel-card">
                   <div class="panel-header">
-                    <h2>Live Brain Decision Audit Trail</h2>
+                    <h3>Live Brain Decision Audit Trail</h3>
                     <span style="font-size:11.5px;color:var(--text-dim);">Throttled 4 Hz · Safe velocity envelope</span>
                   </div>
                   <div class="decision-feed" id="comp-decision-feed"></div>
@@ -436,34 +439,35 @@
         <section class="view-panel" id="view-policies" aria-label="Policy Library">
           <div class="page-stack">
             <div class="panel-header">
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <button class="btn btn-sm btn-primary" data-pol-filter="all">All Policies</button>
-                <button class="btn btn-sm" data-pol-filter="custom">Custom Bundles</button>
-                <button class="btn btn-sm" data-pol-filter="official">Official Baselines</button>
-                <button class="btn btn-sm" data-pol-filter="local">Local Runs</button>
+              <div role="group" aria-label="Filter policies" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm btn-primary" data-pol-filter="all" aria-pressed="true">All Policies</button>
+                <button type="button" class="btn btn-sm" data-pol-filter="custom" aria-pressed="false">Custom Bundles</button>
+                <button type="button" class="btn btn-sm" data-pol-filter="official" aria-pressed="false">Official Baselines</button>
+                <button type="button" class="btn btn-sm" data-pol-filter="local" aria-pressed="false">Local Runs</button>
               </div>
-              <button class="btn btn-sm" id="btn-reload-catalog">Reload Catalog</button>
+              <button type="button" class="btn btn-sm" id="btn-reload-catalog">Reload Catalog</button>
             </div>
 
             <div class="policy-grid" id="policy-grid"></div>
 
             <div class="panel-card">
               <div class="panel-header">
-                <h2>Custom Policy BAM M6 Safety Comparison</h2>
+                <h3>Custom Policy BAM M6 Safety Comparison</h3>
                 <span style="font-size:11.5px;color:var(--text-dim);">XL330 peak limit 0.65 Nm · ±1° backlash verified</span>
               </div>
               <div style="overflow-x:auto;">
                 <table class="data-table" id="policy-compare-table">
+                  <caption class="visually-hidden">Custom policy BAM M6 safety evaluation comparison</caption>
                   <thead>
                     <tr>
-                      <th>Bundle</th>
-                      <th>Contract</th>
-                      <th>Verdict</th>
-                      <th>Survival / S0</th>
-                      <th>Peak Torque</th>
-                      <th>Peak Impact Az</th>
-                      <th>Tracking RMSE</th>
-                      <th>Size</th>
+                      <th scope="col">Bundle</th>
+                      <th scope="col">Contract</th>
+                      <th scope="col">Verdict</th>
+                      <th scope="col">Survival / S0</th>
+                      <th scope="col">Peak Torque</th>
+                      <th scope="col">Peak Impact Az</th>
+                      <th scope="col">Tracking RMSE</th>
+                      <th scope="col">Size</th>
                     </tr>
                   </thead>
                   <tbody></tbody>
@@ -478,21 +482,22 @@
           <div class="page-stack">
             <div class="panel-card">
               <div class="panel-header">
-                <h2>Training Runs &amp; Resumable Checkpoints</h2>
-                <button class="btn btn-sm" id="btn-reload-runs">Refresh Runs</button>
+                <h3>Training Runs &amp; Resumable Checkpoints</h3>
+                <button type="button" class="btn btn-sm" id="btn-reload-runs">Refresh Runs</button>
               </div>
               <div style="overflow-x:auto;">
                 <table class="data-table" id="runs-table">
+                  <caption class="visually-hidden">Training runs and resumable checkpoints</caption>
                   <thead>
                     <tr>
-                      <th>Run Name</th>
-                      <th>Task / Skill</th>
-                      <th>Accelerator</th>
-                      <th>Steps</th>
-                      <th>Final Rew</th>
-                      <th>Std / BC</th>
-                      <th>SPS</th>
-                      <th>Checkpoints</th>
+                      <th scope="col">Run Name</th>
+                      <th scope="col">Task / Skill</th>
+                      <th scope="col">Accelerator</th>
+                      <th scope="col">Steps</th>
+                      <th scope="col">Final Rew</th>
+                      <th scope="col">Std / BC</th>
+                      <th scope="col">SPS</th>
+                      <th scope="col">Checkpoints</th>
                     </tr>
                   </thead>
                   <tbody></tbody>
@@ -502,8 +507,9 @@
 
             <div class="panel-card">
               <div class="panel-header">
-                <h2 id="chart-title">Learning Curve Inspector</h2>
+                <h3 id="chart-title">Learning Curve Inspector</h3>
                 <div style="display:flex;gap:8px;align-items:center;">
+                  <label for="chart-metric-select" class="visually-hidden">Learning curve metric</label>
                   <select id="chart-metric-select" style="width:auto;">
                     <option value="ep_rew_mean">Episode Reward</option>
                     <option value="primary_metric">Skill Primary Metric</option>
@@ -516,14 +522,14 @@
                 </div>
               </div>
               <div class="chart-wrap">
-                <svg id="learning-svg" viewBox="0 0 900 250" preserveAspectRatio="none"></svg>
+                <svg id="learning-svg" role="img" aria-labelledby="chart-title" aria-describedby="chart-summary" viewBox="0 0 900 250" preserveAspectRatio="none"></svg>
               </div>
               <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);" id="chart-summary">Select a run above to inspect its curve.</div>
             </div>
 
             <div class="panel-card">
               <div class="panel-header">
-                <h2>Colab GPU &amp; Local Training Launcher</h2>
+                <h3>Colab GPU &amp; Local Training Launcher</h3>
                 <span style="font-size:11.5px;color:var(--text-dim);">Enforces 61D/14D contract + BAM M6 + backlash</span>
               </div>
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
@@ -552,9 +558,9 @@
                   <input type="number" id="tr-iters" value="500" min="50" max="6000" step="50" />
                 </div>
               </div>
-              <div class="code-block" id="tr-cmd-out">Select a skill to generate the launch command.</div>
+              <pre class="code-block" role="region" aria-label="Generated training launch command" tabindex="0"><code id="tr-cmd-out">Select a skill to generate the launch command.</code></pre>
               <div style="display:flex;gap:8px;align-items:center;">
-                <button class="btn btn-primary btn-sm" id="btn-copy-train-cmd">Copy Launch Command</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-copy-train-cmd">Copy Launch Command</button>
                 <span style="font-size:11.5px;color:var(--text-muted);" id="tr-skill-meta"></span>
               </div>
             </div>
@@ -568,7 +574,7 @@
 
             <div class="panel-card">
               <div class="panel-header">
-                <h2>Real MicroDuck Deploy Validator (Dry Run)</h2>
+                <h3>Real MicroDuck Deploy Validator (Dry Run)</h3>
                 <span style="font-size:11.5px;color:var(--text-dim);">Runs local ONNX contract check before generating scp + robotctl commands</span>
               </div>
               <div style="display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end;">
@@ -591,21 +597,21 @@
                     <option value="kick">kick</option>
                   </select>
                 </div>
-                <button class="btn btn-primary" id="btn-hw-dryrun">Validate &amp; Preview</button>
+                <button type="button" class="btn btn-primary" id="btn-hw-dryrun">Validate &amp; Preview</button>
               </div>
-              <div class="code-block" id="hw-dryrun-out">Click "Validate &amp; Preview" to verify an ONNX bundle and print exact scp + rollback commands.</div>
+              <pre class="code-block" role="region" aria-label="Hardware deploy dry-run output" tabindex="0"><code id="hw-dryrun-out">Click "Validate &amp; Preview" to verify an ONNX bundle and print exact scp + rollback commands.</code></pre>
             </div>
 
             <div class="panel-card">
               <div class="panel-header">
-                <h2>Pre-Flight Hardware Checklist</h2>
+                <h3>Pre-Flight Hardware Checklist</h3>
               </div>
-              <div style="display:grid;gap:8px;font-size:13px;">
-                <div>1. Verify Schema-2 manifest &amp; BAM M6 gates pass with <code>uv run margot eval &lt;policy.onnx&gt; --suite full</code>.</div>
-                <div>2. Inspect rendered contact sheet in the Policy Library to confirm clean foot lift, no knee buckle, and smooth landing.</div>
-                <div>3. Rehearse against <code>scripts/duck-sim</code> (<code>~/.cache/duck-sim/duck.sock</code>) before copying over SSH.</div>
-                <div>4. Keep rollback handy: <code>ssh microduck@microduck.local 'sudo robotctl policy reset walk'</code>.</div>
-              </div>
+              <ol class="checklist">
+                <li>Verify Schema-2 manifest &amp; BAM M6 gates pass with <code>uv run margot eval &lt;policy.onnx&gt; --suite full</code>.</li>
+                <li>Inspect rendered contact sheet in the Policy Library to confirm clean foot lift, no knee buckle, and smooth landing.</li>
+                <li>Rehearse against <code>scripts/duck-sim</code> (<code>~/.cache/duck-sim/duck.sock</code>) before copying over SSH.</li>
+                <li>Keep rollback handy: <code>ssh microduck@microduck.local 'sudo robotctl policy reset walk'</code>.</li>
+              </ol>
             </div>
           </div>
         </section>
@@ -613,18 +619,20 @@
     </div>
   </div>
 
-  <!-- Media / Eval Modal -->
-  <div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true">
+  <!-- Native Modal Dialog with Light Dismiss -->
+  <dialog class="modal-dialog" id="modal-dialog" closedby="any" aria-labelledby="modal-title">
     <div class="modal-card">
       <div class="panel-header">
         <h2 id="modal-title">Inspector</h2>
-        <button class="btn btn-sm" id="modal-close">Close</button>
+        <form method="dialog">
+          <button type="submit" class="btn btn-sm" id="modal-close">Close</button>
+        </form>
       </div>
       <div id="modal-content"></div>
     </div>
-  </div>
+  </dialog>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" popover="manual" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <script type="module" src="/static/app.js"></script>
 </body>

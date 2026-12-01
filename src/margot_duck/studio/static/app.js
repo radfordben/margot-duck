@@ -41,10 +41,22 @@ const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 function showToast(msg) {
   const el = $("#toast");
+  if (!el) return;
   el.textContent = msg;
-  el.classList.add("show");
+  const supportsPopover = typeof el.showPopover === "function";
+  if (supportsPopover) {
+    if (!el.matches(":popover-open")) el.showPopover();
+  } else {
+    el.classList.add("show");
+  }
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.remove("show"), 2600);
+  showToast._t = setTimeout(() => {
+    if (supportsPopover) {
+      if (el.matches(":popover-open")) el.hidePopover();
+    } else {
+      el.classList.remove("show");
+    }
+  }, 2600);
 }
 
 async function apiJson(url, opts = {}) {
@@ -330,7 +342,11 @@ function applyVisFlags() {
     mat.wireframe = state.vis.wireframe;
     mat.needsUpdate = true;
   }
-  $$("[data-vis]").forEach((b) => b.classList.toggle("active", Boolean(state.vis[b.dataset.vis])));
+  $$("[data-vis]").forEach((b) => {
+    const active = Boolean(state.vis[b.dataset.vis]);
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", String(active));
+  });
   $$("[data-vis-chk]").forEach((c) => {
     c.checked = Boolean(state.vis[c.dataset.visChk]);
   });
@@ -612,9 +628,31 @@ viewportCanvas.addEventListener("click", async (ev) => {
 });
 
 let duckCenterThree = new THREE.Vector3(0, 0.13, 0);
+let rafId = null;
+const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function startAnimate3D() {
+  if (rafId !== null || document.hidden || state.view !== "sim") return;
+  rafId = requestAnimationFrame(animate3D);
+}
+
+function stopAnimate3D() {
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopAnimate3D();
+  else startAnimate3D();
+});
+
 function animate3D() {
-  requestAnimationFrame(animate3D);
-  if (waypointGroup.visible) {
+  rafId = null;
+  if (document.hidden || state.view !== "sim") return;
+  rafId = requestAnimationFrame(animate3D);
+  if (waypointGroup.visible && !reducedMotionQuery.matches) {
     const s = 1.0 + 0.12 * Math.sin(performance.now() * 0.005);
     wpRing.scale.set(s, s, 1);
   }
@@ -697,13 +735,14 @@ function drawScope() {
 // ---------------------------------------------------------------------------
 function initSensorWidgets() {
   const tofGrid = $("#tof-grid");
-  tofGrid.innerHTML = "";
+  const cells = [];
   for (let i = 0; i < 64; i++) {
     const c = document.createElement("div");
     c.className = "tof-cell";
     c.textContent = "-";
-    tofGrid.appendChild(c);
+    cells.push(c);
   }
+  tofGrid.replaceChildren(...cells);
 }
 
 function updateSensors(frame) {
@@ -854,7 +893,11 @@ function applySimFrame(f) {
     $("#s0-gate-bar").style.width = `${Math.round(f.s0.gate * 100)}%`;
     $("#s0-beak-val").textContent = f.s0.beak.toFixed(2);
     $("#s0-beak-bar").style.width = `${Math.round(f.s0.beak * 100)}%`;
-    $$(".emo-btn").forEach((b) => b.classList.toggle("active", b.dataset.emo === f.s0.emotion));
+    $$(".emo-btn").forEach((b) => {
+      const active = b.dataset.emo === f.s0.emotion;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", String(active));
+    });
   }
 
   // Companion live vitals sync
@@ -876,7 +919,7 @@ async function loadEmotions() {
   const grid = $("#emotion-grid");
   grid.innerHTML = state.emotions
     .map(
-      (e) => `<button class="emo-btn ${e.name === "neutral" ? "active" : ""}" data-emo="${e.name}" title="${e.category} · ${e.duration_s}s">${e.name}</button>`
+      (e) => `<button type="button" class="emo-btn ${e.name === "neutral" ? "active" : ""}" data-emo="${e.name}" aria-pressed="${e.name === "neutral" ? "true" : "false"}">${e.name}</button>`
     )
     .join("");
   grid.addEventListener("click", async (ev) => {
@@ -921,6 +964,7 @@ function updateVitalsUI(v, activeTrick, targetXy) {
   if (btnAuto) {
     btnAuto.textContent = v.autonomous_enabled ? "Disable Autonomous" : "Enable Autonomous";
     btnAuto.className = v.autonomous_enabled ? "btn btn-sm btn-ok" : "btn btn-sm btn-primary";
+    btnAuto.setAttribute("aria-pressed", String(Boolean(v.autonomous_enabled)));
   }
 }
 
@@ -1015,6 +1059,43 @@ function verdictBadge(v) {
   return `<span class="badge badge-warn">${escapeHtml(v || "LOCAL")}</span>`;
 }
 
+const supportsLazyMedia = Object.hasOwn(HTMLMediaElement.prototype, "loading");
+let lazyVideoObserver = null;
+
+function observeLazyPolicyVideos(container) {
+  if (supportsLazyMedia || typeof IntersectionObserver === "undefined") return;
+  if (!lazyVideoObserver) {
+    lazyVideoObserver = new IntersectionObserver(
+      (entries, observer) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const media = entry.target;
+          if (media.dataset.src) {
+            media.src = media.dataset.src;
+            delete media.dataset.src;
+          }
+          if (media.dataset.preload) {
+            media.preload = media.dataset.preload;
+            delete media.dataset.preload;
+          }
+          media.load();
+          observer.unobserve(media);
+        }
+      },
+      { rootMargin: "200px 0px" }
+    );
+  }
+  for (const video of container.querySelectorAll('video[loading="lazy"]')) {
+    if (video.getAttribute("src")) {
+      video.dataset.src = video.getAttribute("src");
+      video.removeAttribute("src");
+    }
+    video.dataset.preload = "metadata";
+    video.preload = "none";
+    lazyVideoObserver.observe(video);
+  }
+}
+
 function renderPolicyCatalog() {
   const filtered = state.catalog.filter(
     (p) => state.policyFilter === "all" || p.group === state.policyFilter
@@ -1027,9 +1108,9 @@ function renderPolicyCatalog() {
       const metricB = ev.max_torque_nm != null ? `${ev.max_torque_nm} Nm` : ev.peak_torque_nm != null ? `${ev.peak_torque_nm} Nm` : "—";
       const metricC = ev.mean_leg_rmse_rad != null ? `${ev.mean_leg_rmse_rad} rad` : ev.mean_vel_rmse != null ? `${ev.mean_vel_rmse} m/s` : "—";
       const mediaHtml = p.preview_mp4
-        ? `<video src="${p.preview_mp4}" controls muted loop playsinline preload="metadata"></video>`
+        ? `<video src="${escapeAttr(p.preview_mp4)}" width="640" height="360" loading="lazy" controls muted loop playsinline preload="none" aria-label="${escapeAttr(p.name)} simulation preview"></video>`
         : p.contact_sheet
-        ? `<img src="${p.contact_sheet}" alt="${escapeAttr(p.name)} contact sheet" />`
+        ? `<img src="${escapeAttr(p.contact_sheet)}" width="640" height="360" loading="lazy" alt="${escapeAttr(p.name)} contact sheet" />`
         : `<div class="policy-media-placeholder">${p.obs_dim}D → ${p.action_dim}D · ${p.size_kb} KB</div>`;
 
       return `
@@ -1048,15 +1129,16 @@ function renderPolicyCatalog() {
             <div class="meta-cell"><span>Tracking / Size</span>${metricC} · ${p.size_kb} KB</div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;">
-            <button class="btn btn-primary btn-xs" data-load-pol="${escapeAttr(p.onnx_path)}">Load in 3D Sim</button>
-            ${p.contact_sheet ? `<button class="btn btn-xs" data-sheet="${escapeAttr(p.contact_sheet)}" data-sheet-name="${escapeAttr(p.name)}">Contact Sheet</button>` : ""}
-            ${!p.is_s0 ? `<button class="btn btn-xs" data-eval-pol="${escapeAttr(p.onnx_path)}" data-eval-name="${escapeAttr(p.name)}">Run BAM Eval</button>` : ""}
-            <button class="btn btn-xs" data-copy="${escapeAttr(p.deploy_cmd)}">Copy Deploy</button>
+            <button type="button" class="btn btn-primary btn-xs" data-load-pol="${escapeAttr(p.onnx_path)}">Load in 3D Sim</button>
+            ${p.contact_sheet ? `<button type="button" class="btn btn-xs" data-sheet="${escapeAttr(p.contact_sheet)}" data-sheet-name="${escapeAttr(p.name)}">Contact Sheet</button>` : ""}
+            ${!p.is_s0 ? `<button type="button" class="btn btn-xs" data-eval-pol="${escapeAttr(p.onnx_path)}" data-eval-name="${escapeAttr(p.name)}">Run BAM Eval</button>` : ""}
+            <button type="button" class="btn btn-xs" data-copy="${escapeAttr(p.deploy_cmd)}">Copy Deploy</button>
           </div>
         </div>
       </article>`;
     })
     .join("");
+  observeLazyPolicyVideos(grid);
 
   // Populate comparison table for custom bundles
   const tbody = $("#policy-compare-table tbody");
@@ -1098,8 +1180,8 @@ async function runLiveBamEval(onnxPath, name) {
         openModal(
           `BAM M6 Live Eval — ${name}`,
           `<div style="margin-bottom:10px;">Verdict: ${verdictBadge(rep.verdict)} · Suite: <code>${rep.suite}</code></div>
-           <div class="code-block">${escapeHtml(JSON.stringify(rep.safety_gates, null, 2))}</div>
-           <div class="code-block" style="margin-top:10px;">${escapeHtml(JSON.stringify(rep.scenarios, null, 2))}</div>`
+           <pre class="code-block" role="region" tabindex="0"><code>${escapeHtml(JSON.stringify(rep.safety_gates, null, 2))}</code></pre>
+           <pre class="code-block" role="region" tabindex="0" style="margin-top:10px;"><code>${escapeHtml(JSON.stringify(rep.scenarios, null, 2))}</code></pre>`
         );
       } else if (st.status === "failed") {
         clearInterval(poll);
@@ -1144,7 +1226,7 @@ function renderRunsTable() {
       const ckpts = (r.checkpoints || []).join(", ") || "—";
       const sel = state.selectedRun === r.run_name ? "selected" : "";
       return `
-      <tr class="${sel}" data-run="${escapeAttr(r.run_name)}" style="cursor:pointer;">
+      <tr class="${sel}" data-run="${escapeAttr(r.run_name)}" tabindex="0" aria-selected="${sel ? "true" : "false"}" style="cursor:pointer;">
         <td>${escapeHtml(r.run_name)} ${r.has_metrics ? `<span class="badge badge-pass">curve</span>` : ""}</td>
         <td>${escapeHtml(r.task || "")}</td>
         <td>${escapeHtml(String(r.gpu || "").split(",")[0])}</td>
@@ -1261,13 +1343,21 @@ async function loadHardware() {
 // Modal & Utilities
 // ---------------------------------------------------------------------------
 function openModal(title, html) {
+  const dlg = $("#modal-dialog");
   $("#modal-title").textContent = title;
   $("#modal-content").innerHTML = html;
-  $("#modal-backdrop").classList.add("open");
+  if (reducedMotionQuery.matches) {
+    for (const v of $("#modal-content").querySelectorAll("video[autoplay]")) {
+      v.removeAttribute("autoplay");
+      v.pause();
+    }
+  }
+  if (!dlg.open) dlg.showModal();
 }
 
 function closeModal() {
-  $("#modal-backdrop").classList.remove("open");
+  const dlg = $("#modal-dialog");
+  if (dlg?.open) dlg.close();
 }
 
 function escapeHtml(s) {
@@ -1293,10 +1383,22 @@ function wireUI() {
     btn.addEventListener("click", () => {
       const v = btn.dataset.view;
       state.view = v;
-      $$(".nav-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      $$(".nav-btn").forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle("active", active);
+        if (active) b.setAttribute("aria-current", "page");
+        else b.removeAttribute("aria-current");
+      });
       $$(".view-panel").forEach((p) => p.classList.toggle("active", p.id === `view-${v}`));
-      $("#topbar-title").textContent = viewTitles[v] || "MargotDuck Hub";
-      if (v === "sim") setTimeout(resizeViewport, 20);
+      const heading = viewTitles[v] || "MargotDuck Hub";
+      $("#topbar-title").textContent = heading;
+      document.title = `${heading} | MargotDuck Hub`;
+      if (v === "sim") {
+        startAnimate3D();
+        setTimeout(resizeViewport, 20);
+      } else {
+        stopAnimate3D();
+      }
       if (v === "companion") refreshCompanion();
       if (v === "policies") loadPolicyCatalog();
       if (v === "training") loadRunsAndSkills();
@@ -1304,11 +1406,34 @@ function wireUI() {
     });
   });
 
-  // Dock tabs
-  $$(".dock-tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      $$(".dock-tab").forEach((t) => t.classList.toggle("active", t === tab));
-      $$(".dock-pane").forEach((p) => p.classList.toggle("active", p.id === `dock-${tab.dataset.dock}`));
+  // Dock ARIA tablist with Left/Right/Home/End keyboard navigation
+  const dockTabs = $$(".dock-tab");
+  const activateDockTab = (tab, moveFocus = false) => {
+    dockTabs.forEach((t) => {
+      const selected = t === tab;
+      t.classList.toggle("active", selected);
+      t.setAttribute("aria-selected", String(selected));
+      t.tabIndex = selected ? 0 : -1;
+    });
+    $$(".dock-pane").forEach((p) => {
+      const active = p.id === `dock-${tab.dataset.dock}`;
+      p.classList.toggle("active", active);
+      p.hidden = !active;
+    });
+    if (moveFocus) tab.focus();
+  };
+  dockTabs.forEach((tab, idx) => {
+    tab.addEventListener("click", () => activateDockTab(tab));
+    tab.addEventListener("keydown", (ev) => {
+      let next = null;
+      if (ev.key === "ArrowRight") next = (idx + 1) % dockTabs.length;
+      else if (ev.key === "ArrowLeft") next = (idx - 1 + dockTabs.length) % dockTabs.length;
+      else if (ev.key === "Home") next = 0;
+      else if (ev.key === "End") next = dockTabs.length - 1;
+      if (next !== null) {
+        ev.preventDefault();
+        activateDockTab(dockTabs[next], true);
+      }
     });
   });
 
@@ -1316,7 +1441,11 @@ function wireUI() {
   $$("[data-cam]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.camMode = btn.dataset.cam;
-      $$("[data-cam]").forEach((b) => b.classList.toggle("active", b === btn));
+      $$("[data-cam]").forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", String(active));
+      });
     });
   });
 
@@ -1359,7 +1488,7 @@ function wireUI() {
       "Native MuJoCo MjvOption Renderer",
       `<div style="display:grid;gap:12px;">
         <div style="background:#0d0f12;border:1px solid var(--border);border-radius:8px;overflow:hidden;min-height:360px;display:grid;place-items:center;">
-          <img id="mj-snap-img" alt="Native MuJoCo render" style="width:100%;max-height:460px;object-fit:contain;display:block;" />
+          <img id="mj-snap-img" width="800" height="480" alt="Native MuJoCo render" style="width:100%;max-height:460px;object-fit:contain;display:block;" />
         </div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:12px;">
           <label><input type="checkbox" data-mjs="contacts" ${flags.contacts ? "checked" : ""}/> Contact Points</label>
@@ -1373,12 +1502,12 @@ function wireUI() {
           <label><input type="checkbox" data-mjs="wireframe" ${flags.wireframe ? "checked" : ""}/> Wireframe</label>
         </div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;font-size:12px;">
-          <label>Azimuth <input type="range" id="mjs-az" min="0" max="360" value="135" /></label>
-          <label>Elevation <input type="range" id="mjs-el" min="-75" max="15" value="-18" /></label>
-          <label>Distance <input type="range" id="mjs-dist" min="0.35" max="1.6" step="0.05" value="0.68" /></label>
+          <label for="mjs-az">Azimuth <input type="range" id="mjs-az" min="0" max="360" value="135" /></label>
+          <label for="mjs-el">Elevation <input type="range" id="mjs-el" min="-75" max="15" value="-18" /></label>
+          <label for="mjs-dist">Distance <input type="range" id="mjs-dist" min="0.35" max="1.6" step="0.05" value="0.68" /></label>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
-          <button class="btn btn-primary btn-sm" id="mjs-refresh">Render Fresh Frame</button>
+          <button type="button" class="btn btn-primary btn-sm" id="mjs-refresh">Render Fresh Frame</button>
           <span id="mjs-status" style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);">Rendering via mujoco.Renderer...</span>
         </div>
       </div>`
@@ -1424,8 +1553,8 @@ function wireUI() {
           openModal(
             "MuJoCo Rollout MP4 & 3×3 Contact Sheet",
             `<div style="display:grid;gap:12px;">
-              <video src="${st.video_url}" controls autoplay loop muted style="width:100%;border-radius:8px;border:1px solid var(--border);"></video>
-              <img src="${st.sheet_url}" alt="Contact sheet" style="width:100%;border-radius:8px;border:1px solid var(--border);" />
+              <video src="${escapeAttr(st.video_url)}" width="800" height="480" controls autoplay loop muted playsinline style="width:100%;border-radius:8px;border:1px solid var(--border);"></video>
+              <img src="${escapeAttr(st.sheet_url)}" width="900" height="540" alt="Rollout 3x3 contact sheet" style="width:100%;border-radius:8px;border:1px solid var(--border);" />
             </div>`
           );
         } else if (st.status === "failed") {
@@ -1447,6 +1576,7 @@ function wireUI() {
   $("#btn-waypoint-mode").addEventListener("click", (ev) => {
     state.waypointMode = !state.waypointMode;
     ev.target.classList.toggle("active", state.waypointMode);
+    ev.target.setAttribute("aria-pressed", String(state.waypointMode));
     ev.target.textContent = `Follow Click: ${state.waypointMode ? "On" : "Off"}`;
     if (state.waypointMode) showToast("Click anywhere on the 3D floor to send Margot there");
   });
@@ -1457,6 +1587,7 @@ function wireUI() {
       state.recorder.stop();
       ev.target.textContent = "Rec WebM";
       ev.target.classList.remove("active");
+      ev.target.setAttribute("aria-pressed", "false");
       return;
     }
     try {
@@ -1478,6 +1609,7 @@ function wireUI() {
       state.recorder.start();
       ev.target.textContent = "Stop Rec";
       ev.target.classList.add("active");
+      ev.target.setAttribute("aria-pressed", "true");
       showToast("Recording 3D viewport...");
     } catch (e) {
       showToast(`Recording unavailable: ${e.message}`);
@@ -1493,13 +1625,16 @@ function wireUI() {
 
   $("#btn-step-sim").addEventListener("click", async () => {
     state.paused = true;
-    $("#btn-pause-sim").textContent = "Resume";
+    const pauseBtn = $("#btn-pause-sim");
+    pauseBtn.textContent = "Resume";
+    pauseBtn.setAttribute("aria-pressed", "true");
     await apiJson("/api/sim/step", { method: "POST" });
   });
 
   $("#btn-audio-toggle").addEventListener("click", (ev) => {
     state.audioEnabled = !state.audioEnabled;
     ev.target.textContent = `Quack: ${state.audioEnabled ? "On" : "Off"}`;
+    ev.target.setAttribute("aria-pressed", String(state.audioEnabled));
     if (state.audioEnabled) playQuack("happy");
   });
 
@@ -1507,6 +1642,7 @@ function wireUI() {
     state.paused = !state.paused;
     await apiJson("/api/sim/pause", { method: "POST", body: JSON.stringify({ paused: state.paused }) });
     ev.target.textContent = state.paused ? "Resume" : "Pause";
+    ev.target.setAttribute("aria-pressed", String(state.paused));
   });
 
   $("#btn-quick-reset").addEventListener("click", async () => {
@@ -1546,8 +1682,9 @@ function wireUI() {
     pushTwist();
   });
 
-  // WASD teleop keyboard shortcuts (ignored while typing in inputs)
+  // WASD teleop keyboard shortcuts (ignored while typing or when a modal dialog is open)
   window.addEventListener("keydown", (ev) => {
+    if ($("#modal-dialog")?.open) return;
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
     const k = ev.key.toLowerCase();
     if (k === "w") { $("#sl-vx").value = 0.28; pushTwist(); }
@@ -1630,11 +1767,19 @@ function wireUI() {
     renderCompanionState(comp);
   });
 
-  $("#comp-chat-form").addEventListener("submit", (ev) => {
+  const chatForm = $("#comp-chat-form");
+  const chatInput = $("#comp-chat-input");
+  chatInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      if (ev.isComposing || ev.keyCode === 229) return;
+      chatForm.requestSubmit();
+    }
+  });
+  chatForm.addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const inp = $("#comp-chat-input");
-    const msg = inp.value;
-    inp.value = "";
+    const msg = chatInput.value;
+    chatInput.value = "";
     sendCompanionChat(msg, "chat");
   });
 
@@ -1668,7 +1813,9 @@ function wireUI() {
     btn.addEventListener("click", () => {
       state.policyFilter = btn.dataset.polFilter;
       $$("[data-pol-filter]").forEach((b) => {
-        b.classList.toggle("btn-primary", b === btn);
+        const active = b === btn;
+        b.classList.toggle("btn-primary", active);
+        b.setAttribute("aria-pressed", String(active));
       });
       renderPolicyCatalog();
     });
@@ -1689,7 +1836,7 @@ function wireUI() {
     if (sheetBtn) {
       openModal(
         `Contact Sheet — ${sheetBtn.dataset.sheetName}`,
-        `<img src="${sheetBtn.dataset.sheet}" style="width:100%;border-radius:8px;border:1px solid var(--border);" />`
+        `<img src="${escapeAttr(sheetBtn.dataset.sheet)}" width="900" height="540" alt="${escapeAttr(sheetBtn.dataset.sheetName)} 3x3 contact sheet" style="width:100%;border-radius:8px;border:1px solid var(--border);" />`
       );
       return;
     }
@@ -1705,11 +1852,25 @@ function wireUI() {
     }
   });
 
-  // Training view events
+  // Training view events (click + keyboard Enter/Space on run rows)
   $("#btn-reload-runs").addEventListener("click", loadRunsAndSkills);
-  $("#runs-table tbody").addEventListener("click", (ev) => {
+  const runsTbody = $("#runs-table tbody");
+  runsTbody.addEventListener("click", (ev) => {
     const tr = ev.target.closest("tr[data-run]");
     if (tr) selectRun(tr.dataset.run);
+  });
+  runsTbody.addEventListener("keydown", (ev) => {
+    const tr = ev.target.closest("tr[data-run]");
+    if (!tr) return;
+    if (ev.key === "Enter") {
+      selectRun(tr.dataset.run);
+    } else if (ev.key === " ") {
+      ev.preventDefault();
+    }
+  });
+  runsTbody.addEventListener("keyup", (ev) => {
+    const tr = ev.target.closest("tr[data-run]");
+    if (tr && ev.key === " ") selectRun(tr.dataset.run);
   });
   $("#chart-metric-select").addEventListener("change", drawLearningCurve);
   ["#tr-skill", "#tr-target", "#tr-gpu", "#tr-iters"].forEach((s) => $(s).addEventListener("change", updateTrainCommand));
@@ -1737,10 +1898,9 @@ function wireUI() {
     }
   });
 
-  // Modal close
-  $("#modal-close").addEventListener("click", closeModal);
-  $("#modal-backdrop").addEventListener("click", (ev) => {
-    if (ev.target === $("#modal-backdrop")) closeModal();
+  // Native <dialog> light-dismiss backdrop fallback for browsers without closedby="any"
+  $("#modal-dialog").addEventListener("click", (ev) => {
+    if (ev.target === ev.currentTarget) closeModal();
   });
 }
 
@@ -1751,7 +1911,7 @@ async function boot() {
   wireUI();
   initSensorWidgets();
   resizeViewport();
-  animate3D();
+  startAnimate3D();
   await Promise.all([
     loadEmotions(),
     loadPolicyCatalog(),

@@ -17,7 +17,7 @@ def test_studio_static_and_metadata_endpoints() -> None:
 
     r_home = client.get("/")
     assert r_home.status_code == 200
-    assert "Margot Duck Studio" in r_home.text
+    assert "MargotDuck Hub" in r_home.text
 
     r_health = client.get("/api/health")
     assert r_health.status_code == 200

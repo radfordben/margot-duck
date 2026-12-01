@@ -1,22 +1,26 @@
-"""FastAPI + WebSocket live 3D simulation studio & training dashboard for MicroDuck.
+"""FastAPI + WebSocket backend for the MargotDuck Hub (3D Sim Studio, Policies, Training & Companion).
 
-Zero Node/npm build required: run `uv run margot studio` and open the browser URL.
-Features:
-  - Streams 30 Hz live BAM M6 MuJoCo poses (with real MicroDuck STL meshes!)
-  - Hot-swap ANY official or locally trained 61D->14D ONNX policy mid-stride
-  - Interactive teleop (twist, head pose, body tilt), external shoves, forced spawns
-  - Live VL53L5CX 8x8 ToF heatmap, 14-joint BAM torque/angle bars, voltage sag telemetry
-  - Browse registered skills, reward terms, and training run learning curves
+Zero Node/npm build required: run `uv run margot hub` (or `uv run margot studio`) and open the URL.
+Provides:
+  - 50 Hz BAM M6 + ±1 deg backlash MuJoCo simulator streaming live STL poses over `/ws/sim`
+  - Rich Policy Catalog with Schema-2 manifests, BAM M6 / S0 scorecards, MP4 previews & contact sheets
+  - Unified Training Runs & Learning Curves center (Colab GPU checkpoints + local runs)
+  - Live Autonomous Companion (`CompanionAgent`) with Tamagotchi vitals, chat/voice intent dispatch,
+    VL53L5CX ToF obstacle avoidance, 3D click-to-follow waypoints, and automatic trick hot-swapping
+  - On-demand BAM M6 safety gate evaluator and Hardware `robotd` readiness / dry-deploy preview
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import math
 import threading
 import time
+import uuid
+from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import mujoco
 import numpy as np
@@ -24,6 +28,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
+from margot_duck.companion import CompanionAgent, PerceptionFrame
 from margot_duck.contract import (
     DEFAULT_POSE,
     JOINT_NAMES,
@@ -32,7 +37,9 @@ from margot_duck.contract import (
     REPO_ROOT,
     get_robot_assets_dir,
 )
+from margot_duck.deployment.evaluator import evaluate_policy
 from margot_duck.envs.skill_env import MicroDuckSkillEnv
+from margot_duck.hardware.robotd_client import deploy_policy_ssh
 from margot_duck.physics.bam import XL330_MAX_TORQUE, BamActuatorConfig
 from margot_duck.physics.domain_rand import DRConfig
 from margot_duck.physics.tof import ToFConfig, VL53L5CXSensor
@@ -44,6 +51,13 @@ from margot_duck.s0 import (
     load_reference_library,
 )
 from margot_duck.skills.base import SpawnMode, list_skills
+from margot_duck.studio.hub_data import (
+    build_policy_catalog,
+    build_training_runs_catalog,
+    hardware_readiness_snapshot,
+    load_run_metrics,
+)
+from margot_duck.training.mjlab_bridge import colab_cli_command
 
 STATIC_DIR = Path(__file__).parent / "static"
 S0_REFS_PATH = REPO_ROOT / "data" / "s0_references.npz"
@@ -76,6 +90,95 @@ class EmotionPayload(BaseModel):
     emotion: str = "neutral"
 
 
+class PausePayload(BaseModel):
+    paused: bool
+
+
+class CompanionChatPayload(BaseModel):
+    message: str
+    source: Literal["chat", "voice"] = "chat"
+
+
+class CompanionTogglePayload(BaseModel):
+    enabled: bool
+
+
+class CompanionTargetPayload(BaseModel):
+    x: float | None = None
+    y: float | None = None
+
+
+class CompanionInteractPayload(BaseModel):
+    kind: Literal["pet", "treat", "summon", "reset"]
+
+
+class EvalRunPayload(BaseModel):
+    onnx_path: str
+    suite: Literal["quick", "full"] = "quick"
+    backlash: bool = True
+
+
+class TrainCmdPayload(BaseModel):
+    skill: str = "one_leg"
+    gpu: Literal["T4", "L4", "A100"] = "T4"
+    num_envs: int = 2048
+    iterations: int = 500
+    target: Literal["colab_warp", "colab_mjlab", "local"] = "colab_warp"
+
+
+class DryDeployPayload(BaseModel):
+    onnx_path: str
+    host: str = "microduck.local"
+    slot: str = "walk"
+    user: str = "microduck"
+
+
+class _StudioSimDispatcher:
+    """Adapter connecting CompanionAgent cleanly to `_StudioSimEngine` without lock inversion."""
+
+    def __init__(self, engine: _StudioSimEngine) -> None:
+        self._engine = engine
+
+    def available_tricks(self) -> list[str]:
+        custom_dir = REPO_ROOT / "policies" / "custom"
+        if not custom_dir.exists():
+            return []
+        found: list[str] = []
+        for d in sorted(custom_dir.iterdir()):
+            if not d.is_dir() or d.name == "checkpoints":
+                continue
+            if (d / "policy.onnx").exists() or (d / "s0_student.onnx").exists():
+                found.append(d.name)
+        return found
+
+    def set_emotion(self, emotion: str) -> None:
+        self._engine.set_emotion(emotion)
+
+    def set_twist(self, vx: float, vy: float, vyaw: float) -> None:
+        self._engine.set_command(CommandPayload(vx=vx, vy=vy, vyaw=vyaw))
+
+    def set_head(self, head: tuple[float, float, float, float]) -> None:
+        self._engine.set_head_only(list(head))
+
+    def activate_trick(self, bundle_name: str) -> bool:
+        bdir = REPO_ROOT / "policies" / "custom" / Path(bundle_name).name
+        cand = bdir / "s0_student.onnx" if (bdir / "s0_student.onnx").exists() else bdir / "policy.onnx"
+        if not cand.exists():
+            return False
+        self._engine.load_policy(cand)
+        return True
+
+    def return_to_s0(self) -> None:
+        s0_path = REPO_ROOT / "policies" / "custom" / "s0-colab" / "s0_student.onnx"
+        if s0_path.exists():
+            self._engine.load_policy(s0_path)
+
+
+def _quat_yaw(quat_wxyz: np.ndarray) -> float:
+    w, x, y, z = float(quat_wxyz[0]), float(quat_wxyz[1]), float(quat_wxyz[2]), float(quat_wxyz[3])
+    return math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+
+
 class _StudioSimEngine:
     """Thread-safe real-time 50 Hz BAM M6 MuJoCo simulator managed by FastAPI."""
 
@@ -101,6 +204,8 @@ class _StudioSimEngine:
         self._obs, _ = self.env.reset(seed=42, options={"spawn_mode": "standing"})
         self._last_info: dict[str, Any] = {}
         self._last_tof = self.tof.read(self.env.data, sim_time=0.0, force=True)
+        self._last_perception = PerceptionFrame()
+        self.companion = CompanionAgent(_StudioSimDispatcher(self))
 
         # Auto-load initial, custom S0/velstand, or default official policy if available
         candidate = initial_policy
@@ -141,8 +246,7 @@ class _StudioSimEngine:
         with self._lock:
             self._runner = runner
             self.policy_path = path
-            if runner.is_s0_student:
-                self._s0_active = True
+            self._s0_active = runner.is_s0_student
         return str(path)
 
     def set_emotion(self, emotion: str) -> str:
@@ -164,6 +268,16 @@ class _StudioSimEngine:
                 head=cmd.head if cmd.head and len(cmd.head) == 4 else None,
                 body=cmd.body if cmd.body and len(cmd.body) == 6 else None,
             )
+
+    def set_head_only(self, head: list[float]) -> None:
+        with self._lock:
+            if len(head) == 4:
+                self.env.set_command(head=head)
+
+    def set_paused(self, paused: bool) -> bool:
+        with self._lock:
+            self.paused = bool(paused)
+            return self.paused
 
     def push(self, dvx: float, dvy: float) -> None:
         with self._lock:
@@ -191,6 +305,10 @@ class _StudioSimEngine:
                 self._s0_player.reset(emotion=self._s0_player.emotion_name, gate=1.0)
             self.tof.reset()
             self._last_tof = self.tof.read(self.env.data, sim_time=0.0, force=True)
+
+    def current_perception(self) -> PerceptionFrame:
+        with self._lock:
+            return self._last_perception
 
     def step_once(self) -> dict[str, Any]:
         with self._lock:
@@ -237,15 +355,40 @@ class _StudioSimEngine:
                     }
                 )
 
-            q, dq = self.env._read_joint_state()
+            q, _dq = self.env._read_joint_state()
             tau = (
                 self.env.bam.applied_torque.tolist()
                 if self.env.bam is not None
                 else [0.0] * 14
             )
-            return {
-                "sim_time": round(float(self._last_info.get("sim_time", 0.0)), 3),
+            root_pos = self.env.data.qpos[0:3]
+            root_quat = self.env.data.qpos[3:7]
+            duck_xy = (float(root_pos[0]), float(root_pos[1]))
+            duck_yaw = _quat_yaw(root_quat)
+            lin_vel_b = self._last_info.get("lin_vel_body", [0.0, 0.0, 0.0])
+            sim_t = float(self._last_info.get("sim_time", 0.0))
+            trunk_z = float(self._last_info.get("trunk_z", 0.145))
+            tilt_deg = float(self._last_info.get("tilt_deg", 0.0))
+            impact_az = float(self._last_info.get("impact_accel_z", 0.0))
+
+            perception = PerceptionFrame.from_sim_telemetry(
+                sim_time=sim_t,
+                trunk_z=trunk_z,
+                tilt_deg=tilt_deg,
+                lin_vel_body=(float(lin_vel_b[0]), float(lin_vel_b[1]), float(lin_vel_b[2])),
+                duck_pos_xy=duck_xy,
+                duck_yaw_rad=duck_yaw,
+                tof_grid=self._last_tof,
+                target_xy=self.companion.target_xy,
+            )
+            self._last_perception = perception
+
+            frame: dict[str, Any] = {
+                "sim_time": round(sim_t, 3),
+                "paused": self.paused,
                 "policy": self.policy_path.name if self.policy_path else "hold_stand2",
+                "policy_path": str(self.policy_path) if self.policy_path else "",
+                "policy_bundle": self.policy_path.parent.name if self.policy_path else "default",
                 "policy_mode": (
                     "s0_119d_student"
                     if (self._runner is not None and self._runner.is_s0_student)
@@ -261,9 +404,12 @@ class _StudioSimEngine:
                 },
                 "backlash": self.backlash,
                 "vin_eff": round(float(self.env.bam.vin_eff if self.env.bam else self.vin), 2),
-                "trunk_z": round(float(self._last_info.get("trunk_z", 0.145)), 4),
-                "tilt_deg": round(float(self._last_info.get("tilt_deg", 0.0)), 1),
-                "lin_vel_body": [round(x, 3) for x in self._last_info.get("lin_vel_body", [0, 0, 0])],
+                "trunk_z": round(trunk_z, 4),
+                "tilt_deg": round(tilt_deg, 1),
+                "impact_accel_z": round(impact_az, 2),
+                "duck_pos_xy": [round(duck_xy[0], 3), round(duck_xy[1], 3)],
+                "duck_yaw_rad": round(duck_yaw, 3),
+                "lin_vel_body": [round(float(x), 3) for x in lin_vel_b],
                 "twist_cmd": [round(float(x), 3) for x in self.env._twist_cmd],
                 "foot_contacts": self._last_info.get("foot_contacts", [True, True]),
                 "peak_torque_nm": round(float(self._last_info.get("peak_torque_nm", 0.0)), 3),
@@ -281,6 +427,18 @@ class _StudioSimEngine:
                 "bodies": bodies,
             }
 
+        # Tick CompanionAgent OUTSIDE self._lock so dispatcher commands never deadlock
+        if not frame["paused"]:
+            self.companion.tick(perception)
+        comp_st = self.companion.state_dict()
+        frame["companion"] = {
+            "vitals": comp_st["vitals"],
+            "active_trick": comp_st["active_trick"],
+            "target_xy": comp_st["target_xy"],
+            "quack": comp_st["quack"],
+        }
+        return frame
+
     def describe_scene_meshes(self) -> list[dict[str, Any]]:
         """Return visual mesh metadata per body so Three.js can render the real MicroDuck STLs."""
         with self._lock:
@@ -289,7 +447,6 @@ class _StudioSimEngine:
             for gid in range(m.ngeom):
                 if m.geom_type[gid] != mujoco.mjtGeom.mjGEOM_MESH:
                     continue
-                # Visual meshes in MicroDuck MJCF live in group 2 or have contype == 0
                 if m.geom_contype[gid] != 0 and m.geom_group[gid] == 3:
                     continue
                 mesh_id = int(m.geom_dataid[gid])
@@ -332,9 +489,11 @@ def _discover_policies() -> list[dict[str, str]]:
 
 
 def create_app(initial_policy: Path | None = None, backlash: bool = False) -> FastAPI:
-    """Build the FastAPI Studio application (also testable via httpx TestClient)."""
-    app = FastAPI(title="Margot Duck Studio", version="2.0.0")
+    """Build the FastAPI MargotDuck Hub application (also testable via httpx TestClient)."""
+    app = FastAPI(title="MargotDuck Hub", version="3.0.0")
     engine_holder: dict[str, _StudioSimEngine | None] = {"engine": None}
+    eval_jobs: dict[str, dict[str, Any]] = {}
+    eval_lock = threading.Lock()
 
     def get_engine() -> _StudioSimEngine:
         if engine_holder["engine"] is None:
@@ -347,14 +506,67 @@ def create_app(initial_policy: Path | None = None, backlash: bool = False) -> Fa
     def index() -> HTMLResponse:
         return HTMLResponse((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
 
+    @app.get("/static/{filename}")
+    def static_file(filename: str) -> FileResponse:
+        safe = Path(filename).name
+        target = STATIC_DIR / safe
+        if not target.exists():
+            raise HTTPException(status_code=404, detail=f"Static asset not found: {safe}")
+        return FileResponse(target)
+
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         return {
             "status": "ok",
+            "app": "MargotDuck Hub",
+            "version": "3.0.0",
             "policies_found": len(_discover_policies()),
             "skills_registered": len(list_skills()),
             "s0_emotions": len(EMOTION_SPECS),
         }
+
+    @app.get("/api/hub/overview")
+    def api_hub_overview() -> dict[str, Any]:
+        catalog = build_policy_catalog()
+        runs = build_training_runs_catalog()
+        hw = hardware_readiness_snapshot()
+        custom = [c for c in catalog if c["group"] == "custom"]
+        passed = sum(1 for c in custom if c["eval"].get("verdict") == "PASS")
+        return {
+            "custom_policies": len(custom),
+            "custom_passed": passed,
+            "total_policies": len(catalog),
+            "training_runs": len(runs),
+            "s0_emotions": len(EMOTION_SPECS),
+            "skills_registered": len(list_skills()),
+            "hardware": hw,
+            "sim_loaded": engine_holder["engine"] is not None,
+        }
+
+    @app.get("/api/policies/catalog")
+    def api_policies_catalog() -> list[dict[str, Any]]:
+        return build_policy_catalog()
+
+    @app.get("/api/media/policy/{bundle}/{filename}")
+    def api_policy_media(bundle: str, filename: str) -> FileResponse:
+        sb = Path(bundle).name
+        sf = Path(filename).name
+        for cand in (
+            REPO_ROOT / "policies" / "custom" / sb / "media" / sf,
+            REPO_ROOT / "policies" / "custom" / sb / sf,
+        ):
+            if cand.exists() and cand.is_file():
+                return FileResponse(cand)
+        raise HTTPException(status_code=404, detail=f"Media not found: {sb}/{sf}")
+
+    @app.get("/api/media/render/{render_dir}/{filename}")
+    def api_render_media(render_dir: str, filename: str) -> FileResponse:
+        sr = Path(render_dir).name
+        sf = Path(filename).name
+        cand = REPO_ROOT / "renders" / sr / sf
+        if cand.exists() and cand.is_file():
+            return FileResponse(cand)
+        raise HTTPException(status_code=404, detail=f"Render media not found: {sr}/{sf}")
 
     @app.get("/api/s0/emotions")
     def api_s0_emotions() -> list[dict[str, Any]]:
@@ -403,6 +615,10 @@ def create_app(initial_policy: Path | None = None, backlash: bool = False) -> Fa
     def api_reset(req: ResetPayload) -> dict[str, str]:
         get_engine().reset(req)
         return {"status": "reset"}
+
+    @app.post("/api/sim/pause")
+    def api_sim_pause(req: PausePayload) -> dict[str, bool]:
+        return {"paused": get_engine().set_paused(req.paused)}
 
     @app.get("/api/scene/meshes")
     def api_scene_meshes() -> list[dict[str, Any]]:
@@ -456,17 +672,123 @@ def create_app(initial_policy: Path | None = None, backlash: bool = False) -> Fa
                 continue
         return out
 
+    @app.get("/api/runs/all")
+    def api_runs_all() -> list[dict[str, Any]]:
+        return build_training_runs_catalog()
+
     @app.get("/api/runs/{run_name}/metrics")
     def api_run_metrics(run_name: str) -> list[dict[str, Any]]:
-        safe = Path(run_name).name
-        mfile = REPO_ROOT / "runs" / safe / "metrics.jsonl"
-        if not mfile.exists():
-            return []
-        rows = []
-        for line in mfile.read_text().splitlines():
-            if line.strip():
-                rows.append(json.loads(line))
-        return rows
+        return load_run_metrics(run_name)
+
+    @app.post("/api/training/command")
+    def api_training_command(req: TrainCmdPayload) -> dict[str, str]:
+        run_name = f"colab-{req.skill.replace('_', '-')}-v1"
+        if req.target == "colab_warp":
+            cmd = (
+                f"colab new -s microduck --gpu {req.gpu} && "
+                f"colab exec -s microduck --timeout 0 "
+                f"--env MARGOT_SKILL={req.skill} "
+                f"--env MARGOT_NUM_ENVS={req.num_envs} "
+                f"--env MARGOT_ITERS={req.iterations} "
+                f"--env MARGOT_RUN_NAME={run_name} "
+                f"-f scripts/colab_skill_train.py"
+            )
+        elif req.target == "colab_mjlab":
+            cmd = colab_cli_command(
+                req.skill,
+                gpu=req.gpu,
+                num_envs=req.num_envs,
+                max_iterations=req.iterations,
+            )
+        else:
+            cmd = f"uv run margot train {req.skill} --steps {req.iterations * 1000} --backlash"
+        return {"command": cmd, "run_name": run_name}
+
+    @app.post("/api/eval/run")
+    def api_eval_run(req: EvalRunPayload) -> dict[str, str]:
+        target = Path(req.onnx_path)
+        if not target.exists():
+            raise HTTPException(status_code=404, detail=f"ONNX file not found: {target}")
+        job_id = uuid.uuid4().hex[:10]
+        with eval_lock:
+            eval_jobs[job_id] = {
+                "job_id": job_id,
+                "status": "running",
+                "onnx_path": str(target),
+                "suite": req.suite,
+                "started_at": round(time.time(), 2),
+                "result": None,
+                "error": None,
+            }
+
+        def _worker() -> None:
+            try:
+                rep = evaluate_policy(target, suite=req.suite, backlash=req.backlash)
+                with eval_lock:
+                    eval_jobs[job_id]["status"] = "completed"
+                    eval_jobs[job_id]["result"] = asdict(rep)
+            except Exception as exc:
+                with eval_lock:
+                    eval_jobs[job_id]["status"] = "failed"
+                    eval_jobs[job_id]["error"] = str(exc)
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"job_id": job_id, "status": "running"}
+
+    @app.get("/api/eval/jobs/{job_id}")
+    def api_eval_job(job_id: str) -> dict[str, Any]:
+        with eval_lock:
+            job = eval_jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail=f"Unknown eval job: {job_id}")
+            return dict(job)
+
+    # --- Autonomous Companion API ---
+    @app.get("/api/companion/state")
+    def api_companion_state() -> dict[str, Any]:
+        return get_engine().companion.state_dict()
+
+    @app.post("/api/companion/chat")
+    def api_companion_chat(req: CompanionChatPayload) -> dict[str, Any]:
+        eng = get_engine()
+        d = eng.companion.handle_utterance(req.message, eng.current_perception(), source=req.source)
+        return {"directive": d.to_dict(), "state": eng.companion.state_dict()}
+
+    @app.post("/api/companion/toggle")
+    def api_companion_toggle(req: CompanionTogglePayload) -> dict[str, Any]:
+        return get_engine().companion.set_autonomous(req.enabled)
+
+    @app.post("/api/companion/target")
+    def api_companion_target(req: CompanionTargetPayload) -> dict[str, Any]:
+        eng = get_engine()
+        if req.x is None or req.y is None:
+            return eng.companion.clear_target()
+        return eng.companion.set_target(req.x, req.y)
+
+    @app.post("/api/companion/interact")
+    def api_companion_interact(req: CompanionInteractPayload) -> dict[str, Any]:
+        eng = get_engine()
+        d = eng.companion.interact(req.kind, sim_time=eng.current_perception().sim_time)
+        return {"directive": d.to_dict(), "state": eng.companion.state_dict()}
+
+    # --- Hardware & Deployment Readiness API ---
+    @app.get("/api/hardware/status")
+    def api_hardware_status() -> dict[str, Any]:
+        return hardware_readiness_snapshot()
+
+    @app.post("/api/hardware/dry-deploy")
+    def api_hardware_dry_deploy(req: DryDeployPayload) -> dict[str, Any]:
+        try:
+            res = deploy_policy_ssh(
+                Path(req.onnx_path),
+                req.host,
+                slot=req.slot,
+                user=req.user,
+                dry_run=True,
+            )
+            return asdict(res)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.websocket("/ws/sim")
     async def ws_sim(ws: WebSocket) -> None:

@@ -1,523 +1,551 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Margot Duck Studio — MicroDuck RL & Sim2Real Lab</title>
-  <style>
-    :root {
-      --bg: #0b0f17;
-      --panel: #131926;
-      --border: #232d42;
-      --text: #e6edf7;
-      --muted: #8b9bb8;
-      --accent: #f5b942;
-      --ok: #34d399;
-      --warn: #fbbf24;
-      --bad: #f87171;
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MargotDuck Hub — MicroDuck Simulation, Policies, Training &amp; Companion</title>
+  <meta name="description" content="Mission control hub for Pollen Robotics MicroDuck: 50 Hz BAM M6 3D simulator, 21-emotion S0 deck, autonomous companion, policy catalog, training curves, and hardware deployment." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      height: 100vh;
-      display: grid;
-      grid-template-rows: 52px 1fr;
-      overflow: hidden;
-    }
-    header {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 0 18px; background: var(--panel); border-bottom: 1px solid var(--border);
-    }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
-    .badge {
-      font-size: 11px; padding: 2px 8px; border-radius: 999px;
-      background: #1d2638; color: var(--accent); border: 1px solid #354463;
-    }
-    .status-pill { font-size: 12px; color: var(--ok); display: flex; align-items: center; gap: 6px; }
-    main {
-      display: grid; grid-template-columns: 300px 1fr 340px; height: 100%; overflow: hidden;
-    }
-    aside {
-      background: var(--panel); border-right: 1px solid var(--border);
-      padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
-    }
-    aside.right { border-right: none; border-left: 1px solid var(--border); }
-    .card {
-      background: #0f1521; border: 1px solid var(--border); border-radius: 10px; padding: 12px;
-    }
-    .card h3 {
-      font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em;
-      color: var(--muted); margin-bottom: 10px;
-    }
-    select, button, input[type="range"] { width: 100%; }
-    select, button {
-      background: #192235; color: var(--text); border: 1px solid #2c3a56;
-      border-radius: 7px; padding: 7px 10px; font-size: 13px; cursor: pointer;
-    }
-    button:hover { border-color: var(--accent); }
-    button.primary { background: var(--accent); color: #12151d; font-weight: 600; border: none; }
-    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-    .slider-row { margin-bottom: 8px; }
-    .slider-label {
-      display: flex; justify-content: space-between; font-size: 12px; color: var(--muted);
-      margin-bottom: 3px;
-    }
-    #viewport { position: relative; background: radial-gradient(circle at 50% 30%, #1a2335, #0b0f17); }
-    #hud {
-      position: absolute; top: 12px; left: 12px; display: flex; gap: 10px; flex-wrap: wrap;
-      pointer-events: none;
-    }
-    .hud-chip {
-      background: rgba(15, 21, 33, 0.85); border: 1px solid var(--border);
-      padding: 5px 10px; border-radius: 8px; font-size: 12px; font-family: ui-monospace, monospace;
-    }
-    .key-hint {
-      position: absolute; bottom: 12px; left: 12px; font-size: 12px; color: var(--muted);
-      background: rgba(15, 21, 33, 0.82); padding: 6px 10px; border-radius: 8px;
-      border: 1px solid var(--border);
-    }
-    .tof-grid {
-      display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; aspect-ratio: 1;
-    }
-    .tof-cell {
-      border-radius: 2px; font-size: 8px; display: flex; align-items: center;
-      justify-content: center; color: #0b0f17; font-weight: 600;
-    }
-    .joint-row {
-      display: grid; grid-template-columns: 108px 1fr 48px; gap: 6px;
-      align-items: center; font-size: 11px; margin-bottom: 4px; font-family: ui-monospace, monospace;
-    }
-    .bar-bg { height: 7px; background: #1c2538; border-radius: 4px; overflow: hidden; }
-    .bar-fill { height: 100%; background: var(--accent); transition: width 0.05s linear; }
-    .skill-item {
-      padding: 7px 8px; border-radius: 7px; background: #141c2c;
-      border: 1px solid #222e46; margin-bottom: 6px; font-size: 12px;
-    }
-    .skill-item b { color: var(--accent); }
-    .skill-item p { color: var(--muted); font-size: 11px; margin-top: 2px; }
-  </style>
+  </script>
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <span>🦆 Margot Duck Studio</span>
-      <span class="badge">BAM M6 XL330 · 61D→14D · 50 Hz</span>
-    </div>
-    <div style="display:flex;align-items:center;gap:10px;">
-      <button id="tab-sim" class="primary" style="width:auto;padding:5px 12px;">3D Live Sim</button>
-      <button id="tab-train" style="width:auto;padding:5px 12px;">Training Progress</button>
-      <div class="status-pill" id="conn-status">● Connecting…</div>
-    </div>
-  </header>
-
-  <main id="view-sim">
-    <!-- Left controls -->
-    <aside>
-      <div class="card">
-        <h3>Policy Hot-Swap</h3>
-        <select id="policy-select"></select>
-        <div class="btn-row">
-          <button class="primary" id="btn-load-policy">Load Policy</button>
-          <button id="btn-zero-cmd">Stop (0,0,0)</button>
+  <div class="app-shell">
+    <!-- Left Navigation Rail -->
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">M</div>
+        <div>
+          <h1 class="brand-title">MargotDuck Hub</h1>
+          <div class="brand-sub">BAM M6 · 50 Hz · v3.0</div>
         </div>
       </div>
 
-      <div class="card">
-        <h3>Teleop Velocity</h3>
-        <div class="slider-row">
-          <div class="slider-label"><span>Forward vx</span><span id="val-vx">0.00 m/s</span></div>
-          <input type="range" id="sl-vx" min="-0.35" max="0.35" step="0.02" value="0" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-label"><span>Lateral vy</span><span id="val-vy">0.00 m/s</span></div>
-          <input type="range" id="sl-vy" min="-0.25" max="0.25" step="0.02" value="0" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-label"><span>Turn vyaw</span><span id="val-vyaw">0.00 rad/s</span></div>
-          <input type="range" id="sl-vyaw" min="-1.0" max="1.0" step="0.05" value="0" />
-        </div>
-        <div class="btn-row">
-          <button id="btn-shove">💥 Shove Duck</button>
-          <button id="btn-reset">↺ Reset Stand</button>
-        </div>
-      </div>
+      <nav class="nav-group">
+        <div class="nav-label">Workspaces</div>
+        <button class="nav-btn active" id="nav-sim" data-view="sim">
+          <span>3D Simulation</span>
+          <span class="nav-badge" id="badge-sim-fps">50 Hz</span>
+        </button>
+        <button class="nav-btn" id="nav-companion" data-view="companion">
+          <span>Companion Brain</span>
+          <span class="nav-badge" id="badge-companion-mode">Manual</span>
+        </button>
+        <button class="nav-btn" id="nav-policies" data-view="policies">
+          <span>Policy Library</span>
+          <span class="nav-badge" id="badge-policies">0</span>
+        </button>
+        <button class="nav-btn" id="nav-training" data-view="training">
+          <span>Training &amp; Runs</span>
+          <span class="nav-badge" id="badge-runs">0</span>
+        </button>
+        <button class="nav-btn" id="nav-hardware" data-view="hardware">
+          <span>Hardware &amp; Deploy</span>
+          <span class="nav-badge" id="badge-hw">Sim</span>
+        </button>
+      </nav>
 
-      <div class="card">
-        <h3>S0 Emotions (21)</h3>
-        <div class="slider-label"><span>Standing Gate</span><span id="s0-gate-val">1.00</span></div>
-        <div style="height:6px;background:#1e293b;border-radius:4px;overflow:hidden;margin:3px 0 6px;">
-          <div id="s0-gate-bar" style="height:100%;width:100%;background:#38bdf8;transition:width 80ms;"></div>
+      <div class="sidebar-footer">
+        <div class="status-row">
+          <span><span class="dot" id="ws-dot"></span><span id="ws-label">Connecting</span></span>
+          <span style="font-family:var(--font-mono);color:var(--text-muted);" id="side-clock">0.0s</span>
         </div>
-        <div class="slider-label"><span>Beak Opening</span><span id="s0-beak-val">0.00</span></div>
-        <div style="height:6px;background:#1e293b;border-radius:4px;overflow:hidden;margin:3px 0 8px;">
-          <div id="s0-beak-bar" style="height:100%;width:0%;background:#f59e0b;transition:width 80ms;"></div>
+        <div class="status-row">
+          <span style="color:var(--text-muted);">Active Policy</span>
+          <span style="font-family:var(--font-mono);max-width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" id="side-policy">-</span>
         </div>
-        <div id="s0-emotions-grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;"></div>
-      </div>
-
-      <div class="card">
-        <h3>Spawn & Hardware Stress</h3>
-        <select id="spawn-select">
-          <option value="standing">Standing (STAND2)</option>
-          <option value="sitting">Seated</option>
-          <option value="face_down">Forced Face-Down</option>
-          <option value="face_up">Forced Face-Up</option>
-        </select>
-        <div class="btn-row">
-          <button id="btn-spawn">Apply Spawn</button>
-          <button id="btn-backlash">Toggle ±1° Backlash</button>
+        <div class="status-row">
+          <span style="color:var(--text-muted);">S0 Emotion</span>
+          <span style="font-family:var(--font-mono);color:var(--accent-hover);" id="side-emotion">neutral</span>
         </div>
-      </div>
-
-      <div class="card">
-        <h3>Registered Skills</h3>
-        <div id="skills-list"></div>
       </div>
     </aside>
 
-    <!-- Center 3D viewport -->
-    <section id="viewport">
-      <div id="hud">
-        <div class="hud-chip" id="hud-policy">policy: —</div>
-        <div class="hud-chip" id="hud-z">z: —</div>
-        <div class="hud-chip" id="hud-tilt">tilt: —</div>
-        <div class="hud-chip" id="hud-vel">vx: —</div>
-        <div class="hud-chip" id="hud-batt">V: —</div>
-        <div class="hud-chip" id="hud-feet">feet: —</div>
-      </div>
-      <div class="key-hint">Keys: W/S forward·back · A/D strafe · Q/E turn · Space stop · R reset · P shove</div>
-    </section>
+    <!-- Main Workspace Column -->
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="view-heading" id="topbar-title">3D Simulation &amp; Telemetry</div>
+          <div class="topbar-stats">
+            <div class="stat-chip">Tilt <strong id="top-tilt">0.0°</strong></div>
+            <div class="stat-chip">Peak τ <strong id="top-torque">0.00 Nm</strong></div>
+            <div class="stat-chip">Vx <strong id="top-vx">0.00 m/s</strong></div>
+            <div class="stat-chip">Batt <strong id="top-vin">7.40 V</strong></div>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-sm" id="btn-audio-toggle" title="Toggle synthesized duck quacks">Quack Audio: On</button>
+          <button class="btn btn-sm" id="btn-pause-sim">Pause</button>
+          <button class="btn btn-sm btn-primary" id="btn-quick-reset">Reset Stand</button>
+        </div>
+      </header>
 
-    <!-- Right telemetry -->
-    <aside class="right">
-      <div class="card">
-        <h3>VL53L5CX 8×8 ToF Depth (m)</h3>
-        <div class="tof-grid" id="tof-grid"></div>
-      </div>
-      <div class="card">
-        <h3>14× XL330 BAM Torques (Nm)</h3>
-        <div id="joints-list"></div>
-      </div>
-    </aside>
-  </main>
+      <main class="view-container">
+        <!-- VIEW 1: 3D SIMULATION & TELEMETRY -->
+        <section class="view-panel sim-layout active" id="view-sim" aria-label="3D Simulation">
+          <div class="sim-stage-col">
+            <div class="viewport-wrap" id="viewport-wrap">
+              <canvas id="viewport-canvas"></canvas>
 
-  <section id="view-train" style="display:none;padding:18px;overflow-y:auto;height:100%;">
-    <div style="max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:14px;">
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-        <select id="train-run-select" style="max-width:340px;"></select>
-        <button id="btn-refresh-runs" style="width:auto;">Refresh Runs</button>
-        <span id="train-run-summary" style="font-size:12px;color:var(--muted);"></span>
-      </div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px;">
-        <div class="card"><h3>Episode Return</h3><svg id="tr-rew" viewBox="0 0 460 180" style="width:100%;height:180px;"></svg></div>
-        <div class="card"><h3>Episode Length (steps)</h3><svg id="tr-len" viewBox="0 0 460 180" style="width:100%;height:180px;"></svg></div>
-        <div class="card"><h3>Mean Trunk Tilt (deg)</h3><svg id="tr-tilt" viewBox="0 0 460 180" style="width:100%;height:180px;"></svg></div>
-        <div class="card"><h3>Policy Std (deg)</h3><svg id="tr-std" viewBox="0 0 460 180" style="width:100%;height:180px;"></svg></div>
-      </div>
-      <div class="card">
-        <h3>Final Reward &amp; Penalty Breakdown</h3>
-        <div id="tr-terms" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;font-family:ui-monospace,monospace;font-size:12px;"></div>
-      </div>
+              <div class="viewport-hud-top">
+                <div class="hud-group">
+                  <button class="hud-btn active" data-cam="orbit">Orbit</button>
+                  <button class="hud-btn" data-cam="follow">Follow</button>
+                  <button class="hud-btn" data-cam="front">Front</button>
+                  <button class="hud-btn" data-cam="side">Side</button>
+                  <button class="hud-btn" id="btn-waypoint-mode" title="Click floor to command Companion follow waypoint">Click-to-Follow: Off</button>
+                  <button class="hud-btn" id="btn-record-canvas">Record WebM</button>
+                </div>
+                <div class="hud-group">
+                  <div class="hud-pill" id="hud-mode-pill">s0_119d_student</div>
+                  <div class="hud-pill" id="hud-feet-pill">L● R●</div>
+                </div>
+              </div>
+
+              <div class="viewport-hud-bottom">
+                <span>Drag to orbit · Scroll to zoom · WASD to walk · Space to stop</span>
+                <span id="hud-pos-label" style="font-family:var(--font-mono);">xy (0.00, 0.00) · z 0.145 m</span>
+              </div>
+            </div>
+
+            <div class="scope-strip">
+              <div class="scope-header">
+                <span style="font-weight:600;">Live 50 Hz BAM M6 Oscilloscope</span>
+                <div class="scope-legend">
+                  <span style="color:#e89b2d;">■ Tilt (deg)</span>
+                  <span style="color:#e5534b;">■ Peak Torque (Nm / 0.65 limit)</span>
+                  <span style="color:#3fb97c;">■ Forward Vel Vx (m/s)</span>
+                </div>
+              </div>
+              <canvas id="scope-canvas"></canvas>
+            </div>
+          </div>
+
+          <aside class="sim-dock">
+            <div class="dock-tabs">
+              <button class="dock-tab active" data-dock="controls">Controls</button>
+              <button class="dock-tab" data-dock="emotions">S0 Emotions</button>
+              <button class="dock-tab" data-dock="sensors">Sensors</button>
+            </div>
+
+            <div class="dock-body">
+              <!-- Dock Pane 1: Controls -->
+              <div class="dock-pane active" id="dock-controls">
+                <div class="section-block">
+                  <div class="section-title">
+                    <span>Hot-Swap ONNX Policy</span>
+                    <button class="btn btn-xs" id="btn-refresh-policies">Refresh</button>
+                  </div>
+                  <select id="policy-select"></select>
+                  <button class="btn btn-primary btn-sm" id="btn-load-policy">Load Into Live Sim</button>
+                </div>
+
+                <div class="section-block">
+                  <div class="section-title">
+                    <span>Velocity Teleop</span>
+                    <button class="btn btn-xs" id="btn-zero-twist">Stop</button>
+                  </div>
+                  <div class="slider-row">
+                    <span>Vx (m/s)</span>
+                    <input type="range" id="sl-vx" min="-0.40" max="0.40" step="0.02" value="0" />
+                    <output id="out-vx">0.00</output>
+                  </div>
+                  <div class="slider-row">
+                    <span>Vy (m/s)</span>
+                    <input type="range" id="sl-vy" min="-0.30" max="0.30" step="0.02" value="0" />
+                    <output id="out-vy">0.00</output>
+                  </div>
+                  <div class="slider-row">
+                    <span>Yaw (r/s)</span>
+                    <input type="range" id="sl-vyaw" min="-1.00" max="1.00" step="0.05" value="0" />
+                    <output id="out-vyaw">0.00</output>
+                  </div>
+                </div>
+
+                <div class="section-block">
+                  <div class="section-title"><span>Disturbance &amp; Forced Spawns</span></div>
+                  <div class="btn-grid">
+                    <button class="btn btn-sm" id="btn-push-side">Lateral Shove</button>
+                    <button class="btn btn-sm" id="btn-push-hard">Hard Shove</button>
+                  </div>
+                  <div class="btn-grid">
+                    <button class="btn btn-sm" data-spawn="standing">Spawn Standing</button>
+                    <button class="btn btn-sm" data-spawn="sitting">Spawn Sitting</button>
+                    <button class="btn btn-sm btn-danger" data-spawn="face_down">Spawn Face Down</button>
+                    <button class="btn btn-sm btn-danger" data-spawn="face_up">Spawn Face Up</button>
+                  </div>
+                </div>
+
+                <div class="section-block">
+                  <div class="section-title"><span>BAM M6 Hardware Fidelity</span></div>
+                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                    <span>±1° Gear Backlash Play</span>
+                    <input type="checkbox" id="chk-backlash" />
+                  </label>
+                  <div class="slider-row">
+                    <span>LiPo (V)</span>
+                    <input type="range" id="sl-vin" min="6.6" max="8.4" step="0.1" value="7.4" />
+                    <output id="out-vin">7.4V</output>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Dock Pane 2: S0 21-Emotion Deck -->
+              <div class="dock-pane" id="dock-emotions">
+                <div class="section-block">
+                  <div class="section-title">
+                    <span>Unified S0 Gait/Emote Gate</span>
+                    <span style="font-family:var(--font-mono);" id="s0-gate-val">1.00</span>
+                  </div>
+                  <div class="meter-bar"><div class="meter-fill ok" id="s0-gate-bar" style="width:100%;"></div></div>
+                  <div style="font-size:11px;color:var(--text-dim);">1.0 = full-body standing emotion · 0.0 = walking legs + expressive head</div>
+                </div>
+
+                <div class="section-block">
+                  <div class="section-title">
+                    <span>Beak Aperture</span>
+                    <span style="font-family:var(--font-mono);" id="s0-beak-val">0.00</span>
+                  </div>
+                  <div class="meter-bar"><div class="meter-fill" id="s0-beak-bar" style="width:0%;"></div></div>
+                </div>
+
+                <div class="section-block">
+                  <div class="section-title"><span>21 Verified Emotions (0.5 s Crossfade)</span></div>
+                  <div class="emotion-grid" id="emotion-grid"></div>
+                </div>
+              </div>
+
+              <!-- Dock Pane 3: Sensors & Joints -->
+              <div class="dock-pane" id="dock-sensors">
+                <div class="section-block">
+                  <div class="section-title">
+                    <span>VL53L5CX 8×8 ToF Depth (m)</span>
+                    <span style="font-family:var(--font-mono);" id="tof-min-label">-</span>
+                  </div>
+                  <div class="tof-grid" id="tof-grid"></div>
+                </div>
+
+                <div class="section-block">
+                  <div class="section-title">
+                    <span>14 XL330 Servos (Torque vs 0.65 Nm)</span>
+                  </div>
+                  <div class="joint-list" id="joint-list"></div>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </section>
+
+        <!-- VIEW 2: AUTONOMOUS COMPANION -->
+        <section class="view-panel" id="view-companion" aria-label="Autonomous Companion">
+          <div class="page-stack">
+            <div class="kpi-strip">
+              <div class="kpi-card">
+                <div class="kpi-label">Autonomy Mode</div>
+                <div class="kpi-value" id="comp-kpi-mode">Manual</div>
+                <div class="kpi-sub" id="comp-kpi-director">RuleBasedDirector (offline)</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Active Goal</div>
+                <div class="kpi-value" id="comp-kpi-goal">idle</div>
+                <div class="kpi-sub" id="comp-kpi-trick">Policy: s0-colab</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Mood &amp; Emotions</div>
+                <div class="kpi-value" id="comp-kpi-mood">happy</div>
+                <div class="kpi-sub" id="comp-kpi-interactions">0 interactions · 0 tricks</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Follow Target</div>
+                <div class="kpi-value" id="comp-kpi-target">None</div>
+                <div class="kpi-sub">Click floor in 3D Sim to set</div>
+              </div>
+            </div>
+
+            <div class="companion-grid">
+              <div class="panel-card">
+                <div class="panel-header">
+                  <h2>Tamagotchi Vitals</h2>
+                  <button class="btn btn-sm btn-primary" id="btn-comp-auto">Enable Autonomous</button>
+                </div>
+
+                <div class="section-block" style="border:none;padding:0;gap:10px;">
+                  <div>
+                    <div class="status-row"><span>Energy</span><span style="font-family:var(--font-mono);" id="vit-energy-v">85%</span></div>
+                    <div class="meter-bar"><div class="meter-fill ok" id="vit-energy-bar" style="width:85%;"></div></div>
+                  </div>
+                  <div>
+                    <div class="status-row"><span>Curiosity</span><span style="font-family:var(--font-mono);" id="vit-curiosity-v">65%</span></div>
+                    <div class="meter-bar"><div class="meter-fill info" id="vit-curiosity-bar" style="width:65%;"></div></div>
+                  </div>
+                  <div>
+                    <div class="status-row"><span>Affection</span><span style="font-family:var(--font-mono);" id="vit-affection-v">72%</span></div>
+                    <div class="meter-bar"><div class="meter-fill" id="vit-affection-bar" style="width:72%;"></div></div>
+                  </div>
+                  <div>
+                    <div class="status-row"><span>Playfulness</span><span style="font-family:var(--font-mono);" id="vit-playfulness-v">70%</span></div>
+                    <div class="meter-bar"><div class="meter-fill" id="vit-playfulness-bar" style="width:70%;"></div></div>
+                  </div>
+                </div>
+
+                <div class="section-title" style="margin-top:6px;"><span>Quick Interactions</span></div>
+                <div class="btn-grid">
+                  <button class="btn btn-sm" data-interact="pet">Pet Margot</button>
+                  <button class="btn btn-sm" data-interact="treat">Give Treat</button>
+                  <button class="btn btn-sm" data-interact="summon">Summon Home</button>
+                  <button class="btn btn-sm" data-interact="reset">Reset Vitals</button>
+                </div>
+
+                <div class="section-title" style="margin-top:6px;"><span>Target Waypoint</span></div>
+                <div class="btn-grid">
+                  <button class="btn btn-sm" id="btn-target-ahead">Walk to (1.2, 0.0)</button>
+                  <button class="btn btn-sm" id="btn-target-clear">Clear Waypoint</button>
+                </div>
+              </div>
+
+              <div style="display:flex;flex-direction:column;gap:16px;">
+                <div class="panel-card">
+                  <div class="panel-header">
+                    <h2>Voice &amp; Natural-Language Console</h2>
+                    <button class="btn btn-sm" id="btn-voice-mic">Hold / Click Mic</button>
+                  </div>
+
+                  <div class="prompt-chips" id="prompt-chips">
+                    <button class="chip-btn" data-prompt="Be excited!">Be excited!</button>
+                    <button class="chip-btn" data-prompt="Do a somersault">Somersault</button>
+                    <button class="chip-btn" data-prompt="Kick the ball">Kick</button>
+                    <button class="chip-btn" data-prompt="Sit down">Sit down</button>
+                    <button class="chip-btn" data-prompt="Balance on one leg">One leg</button>
+                    <button class="chip-btn" data-prompt="Do a hop">Hop</button>
+                    <button class="chip-btn" data-prompt="Sprint forward">Sprint</button>
+                    <button class="chip-btn" data-prompt="Good duck, have a treat">Good duck</button>
+                    <button class="chip-btn" data-prompt="Walk forward">Walk forward</button>
+                    <button class="chip-btn" data-prompt="Stop">Stop</button>
+                  </div>
+
+                  <div class="chat-box" id="comp-chat-box"></div>
+
+                  <form class="chat-input-row" id="comp-chat-form">
+                    <input type="text" id="comp-chat-input" placeholder="Tell Margot an emotion, trick, or direction..." autocomplete="off" />
+                    <button class="btn btn-primary" type="submit">Send</button>
+                  </form>
+                </div>
+
+                <div class="panel-card">
+                  <div class="panel-header">
+                    <h2>Live Brain Decision Audit Trail</h2>
+                    <span style="font-size:11.5px;color:var(--text-dim);">Throttled 4 Hz · Safe velocity envelope</span>
+                  </div>
+                  <div class="decision-feed" id="comp-decision-feed"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: POLICY LIBRARY & INSPECTOR -->
+        <section class="view-panel" id="view-policies" aria-label="Policy Library">
+          <div class="page-stack">
+            <div class="panel-header">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button class="btn btn-sm btn-primary" data-pol-filter="all">All Policies</button>
+                <button class="btn btn-sm" data-pol-filter="custom">Custom Bundles</button>
+                <button class="btn btn-sm" data-pol-filter="official">Official Baselines</button>
+                <button class="btn btn-sm" data-pol-filter="local">Local Runs</button>
+              </div>
+              <button class="btn btn-sm" id="btn-reload-catalog">Reload Catalog</button>
+            </div>
+
+            <div class="policy-grid" id="policy-grid"></div>
+
+            <div class="panel-card">
+              <div class="panel-header">
+                <h2>Custom Policy BAM M6 Safety Comparison</h2>
+                <span style="font-size:11.5px;color:var(--text-dim);">XL330 peak limit 0.65 Nm · ±1° backlash verified</span>
+              </div>
+              <div style="overflow-x:auto;">
+                <table class="data-table" id="policy-compare-table">
+                  <thead>
+                    <tr>
+                      <th>Bundle</th>
+                      <th>Contract</th>
+                      <th>Verdict</th>
+                      <th>Survival / S0</th>
+                      <th>Peak Torque</th>
+                      <th>Peak Impact Az</th>
+                      <th>Tracking RMSE</th>
+                      <th>Size</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: TRAINING JOBS & LEARNING CURVES -->
+        <section class="view-panel" id="view-training" aria-label="Training and Runs">
+          <div class="page-stack">
+            <div class="panel-card">
+              <div class="panel-header">
+                <h2>Training Runs &amp; Resumable Checkpoints</h2>
+                <button class="btn btn-sm" id="btn-reload-runs">Refresh Runs</button>
+              </div>
+              <div style="overflow-x:auto;">
+                <table class="data-table" id="runs-table">
+                  <thead>
+                    <tr>
+                      <th>Run Name</th>
+                      <th>Task / Skill</th>
+                      <th>Accelerator</th>
+                      <th>Steps</th>
+                      <th>Final Rew</th>
+                      <th>Std / BC</th>
+                      <th>SPS</th>
+                      <th>Checkpoints</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <div class="panel-header">
+                <h2 id="chart-title">Learning Curve Inspector</h2>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <select id="chart-metric-select" style="width:auto;">
+                    <option value="ep_rew_mean">Episode Reward</option>
+                    <option value="primary_metric">Skill Primary Metric</option>
+                    <option value="vel_xy_error">Velocity XY Error</option>
+                    <option value="bc_loss">DAgger / Expert BC Loss</option>
+                    <option value="policy_std">Policy Action Std</option>
+                    <option value="fall_rate">Fall Rate</option>
+                    <option value="steps_per_sec">Throughput (SPS)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="chart-wrap">
+                <svg id="learning-svg" viewBox="0 0 900 250" preserveAspectRatio="none"></svg>
+              </div>
+              <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);" id="chart-summary">Select a run above to inspect its curve.</div>
+            </div>
+
+            <div class="panel-card">
+              <div class="panel-header">
+                <h2>Colab GPU &amp; Local Training Launcher</h2>
+                <span style="font-size:11.5px;color:var(--text-dim);">Enforces 61D/14D contract + BAM M6 + backlash</span>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+                <div>
+                  <label class="kpi-label" for="tr-skill">Skill</label>
+                  <select id="tr-skill"></select>
+                </div>
+                <div>
+                  <label class="kpi-label" for="tr-target">Backend</label>
+                  <select id="tr-target">
+                    <option value="colab_warp">Colab MuJoCo Warp (Custom 61D)</option>
+                    <option value="colab_mjlab">Colab Upstream mjlab</option>
+                    <option value="local">Local CPU / MPS SB3</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="kpi-label" for="tr-gpu">GPU Tier</label>
+                  <select id="tr-gpu">
+                    <option value="L4">NVIDIA L4</option>
+                    <option value="T4">NVIDIA T4</option>
+                    <option value="A100">NVIDIA A100</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="kpi-label" for="tr-iters">Iterations</label>
+                  <input type="number" id="tr-iters" value="500" min="50" max="6000" step="50" />
+                </div>
+              </div>
+              <div class="code-block" id="tr-cmd-out">Select a skill to generate the launch command.</div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <button class="btn btn-primary btn-sm" id="btn-copy-train-cmd">Copy Launch Command</button>
+                <span style="font-size:11.5px;color:var(--text-muted);" id="tr-skill-meta"></span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 5: HARDWARE & DEPLOYMENT READINESS -->
+        <section class="view-panel" id="view-hardware" aria-label="Hardware and Deployment">
+          <div class="page-stack">
+            <div class="kpi-strip" id="hw-kpis"></div>
+
+            <div class="panel-card">
+              <div class="panel-header">
+                <h2>Real MicroDuck Deploy Validator (Dry Run)</h2>
+                <span style="font-size:11.5px;color:var(--text-dim);">Runs local ONNX contract check before generating scp + robotctl commands</span>
+              </div>
+              <div style="display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end;">
+                <div>
+                  <label class="kpi-label" for="hw-policy">ONNX Policy</label>
+                  <select id="hw-policy"></select>
+                </div>
+                <div>
+                  <label class="kpi-label" for="hw-host">MicroDuck Host</label>
+                  <input type="text" id="hw-host" value="microduck.local" />
+                </div>
+                <div>
+                  <label class="kpi-label" for="hw-slot">robotd Slot</label>
+                  <select id="hw-slot">
+                    <option value="walk">walk</option>
+                    <option value="stand">stand</option>
+                    <option value="sitstand">sitstand</option>
+                    <option value="roulade">roulade</option>
+                    <option value="ground_pick">ground_pick</option>
+                    <option value="kick">kick</option>
+                  </select>
+                </div>
+                <button class="btn btn-primary" id="btn-hw-dryrun">Validate &amp; Preview</button>
+              </div>
+              <div class="code-block" id="hw-dryrun-out">Click "Validate &amp; Preview" to verify an ONNX bundle and print exact scp + rollback commands.</div>
+            </div>
+
+            <div class="panel-card">
+              <div class="panel-header">
+                <h2>Pre-Flight Hardware Checklist</h2>
+              </div>
+              <div style="display:grid;gap:8px;font-size:13px;">
+                <div>1. Verify Schema-2 manifest &amp; BAM M6 gates pass with <code>uv run margot eval &lt;policy.onnx&gt; --suite full</code>.</div>
+                <div>2. Inspect rendered contact sheet in the Policy Library to confirm clean foot lift, no knee buckle, and smooth landing.</div>
+                <div>3. Rehearse against <code>scripts/duck-sim</code> (<code>~/.cache/duck-sim/duck.sock</code>) before copying over SSH.</div>
+                <div>4. Keep rollback handy: <code>ssh microduck@microduck.local 'sudo robotctl policy reset walk'</code>.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
-  </section>
+  </div>
 
-  <script type="module">
-    import * as THREE from "https://esm.sh/three@0.169.0";
-    import { OrbitControls } from "https://esm.sh/three@0.169.0/examples/jsm/controls/OrbitControls.js";
-    import { STLLoader } from "https://esm.sh/three@0.169.0/examples/jsm/loaders/STLLoader.js";
+  <!-- Media / Eval Modal -->
+  <div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="panel-header">
+        <h2 id="modal-title">Inspector</h2>
+        <button class="btn btn-sm" id="modal-close">Close</button>
+      </div>
+      <div id="modal-content"></div>
+    </div>
+  </div>
 
-    const viewport = document.getElementById("viewport");
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, viewport.clientWidth / viewport.clientHeight, 0.01, 50);
-    camera.position.set(0.55, 0.42, 0.55);
+  <div class="toast" id="toast"></div>
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setSize(viewport.clientWidth, viewport.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    viewport.appendChild(renderer.domElement);
-
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 0.14, 0);
-    controls.enableDamping = true;
-
-    scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 1.3));
-    const dirLight = new THREE.DirectionalLight(0xffffff, 1.4);
-    dirLight.position.set(2, 4, 2);
-    scene.add(dirLight);
-    scene.add(new THREE.GridHelper(6, 30, 0x3b82f6, 0x1e293b));
-
-    // MuJoCo Z-up -> Three.js Y-up root container
-    const mjRoot = new THREE.Group();
-    mjRoot.rotation.x = -Math.PI / 2;
-    scene.add(mjRoot);
-
-    const bodyGroups = new Map();
-    const stlLoader = new STLLoader();
-
-    async function loadSceneMeshes() {
-      const res = await fetch("/api/scene/meshes");
-      const items = await res.json();
-      for (const item of items) {
-        if (!bodyGroups.has(item.body)) {
-          const g = new THREE.Group();
-          mjRoot.add(g);
-          bodyGroups.set(item.body, g);
-        }
-        const parent = bodyGroups.get(item.body);
-        const color = new THREE.Color(item.rgba[0], item.rgba[1], item.rgba[2]);
-        const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.15 });
-        stlLoader.load(
-          `/api/assets/${encodeURIComponent(item.mesh)}`,
-          (geo) => {
-            const mesh = new THREE.Mesh(geo, mat);
-            mesh.position.set(item.pos[0], item.pos[1], item.pos[2]);
-            mesh.quaternion.set(item.quat[1], item.quat[2], item.quat[3], item.quat[0]);
-            parent.add(mesh);
-          },
-          undefined,
-          () => {
-            const box = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.03), mat);
-            parent.add(box);
-          }
-        );
-      }
-    }
-
-    // Build ToF cells
-    const tofGridEl = document.getElementById("tof-grid");
-    const tofCells = [];
-    for (let i = 0; i < 64; i++) {
-      const cell = document.createElement("div");
-      cell.className = "tof-cell";
-      tofGridEl.appendChild(cell);
-      tofCells.push(cell);
-    }
-
-    // Populate policies, S0 emotions & skills
-    async function initSidebar() {
-      const pols = await (await fetch("/api/policies")).json();
-      const sel = document.getElementById("policy-select");
-      sel.innerHTML = pols.map((p) => `<option value="${p.path}">${p.label}</option>`).join("");
-      const emos = await (await fetch("/api/s0/emotions")).json();
-      const emoGrid = document.getElementById("s0-emotions-grid");
-      emoGrid.innerHTML = emos
-        .map((e) => `<button class="s0-emo-btn" data-emo="${e.name}" style="padding:4px 3px;font-size:11px;">${e.name}</button>`)
-        .join("");
-      emoGrid.querySelectorAll(".s0-emo-btn").forEach((btn) => {
-        btn.onclick = async () => {
-          const emotion = btn.getAttribute("data-emo");
-          await fetch("/api/s0/emotion", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ emotion }),
-          });
-        };
-      });
-      const skills = await (await fetch("/api/skills")).json();
-      document.getElementById("skills-list").innerHTML = skills
-        .map((s) => `<div class="skill-item"><b>${s.name}</b> · ${s.manifest_kind}<p>${s.description}</p></div>`)
-        .join("");
-    }
-
-    let backlashEnabled = false;
-    const slVx = document.getElementById("sl-vx");
-    const slVy = document.getElementById("sl-vy");
-    const slVyaw = document.getElementById("sl-vyaw");
-
-    async function sendCommand() {
-      document.getElementById("val-vx").textContent = `${Number(slVx.value).toFixed(2)} m/s`;
-      document.getElementById("val-vy").textContent = `${Number(slVy.value).toFixed(2)} m/s`;
-      document.getElementById("val-vyaw").textContent = `${Number(slVyaw.value).toFixed(2)} rad/s`;
-      await fetch("/api/command", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ vx: Number(slVx.value), vy: Number(slVy.value), vyaw: Number(slVyaw.value) }),
-      });
-    }
-    [slVx, slVy, slVyaw].forEach((el) => el.addEventListener("input", sendCommand));
-
-    document.getElementById("btn-load-policy").onclick = async () => {
-      const path = document.getElementById("policy-select").value;
-      if (!path) return;
-      await fetch("/api/policy/load", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path }),
-      });
-    };
-    document.getElementById("btn-zero-cmd").onclick = () => {
-      slVx.value = 0; slVy.value = 0; slVyaw.value = 0; sendCommand();
-    };
-    document.getElementById("btn-shove").onclick = () =>
-      fetch("/api/push", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dvx: 0.22, dvy: 0.16 }) });
-    document.getElementById("btn-reset").onclick = () =>
-      fetch("/api/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spawn_mode: "standing" }) });
-    document.getElementById("btn-spawn").onclick = () =>
-      fetch("/api/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spawn_mode: document.getElementById("spawn-select").value }) });
-    document.getElementById("btn-backlash").onclick = () => {
-      backlashEnabled = !backlashEnabled;
-      fetch("/api/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spawn_mode: "standing", backlash: backlashEnabled }) });
-    };
-
-    window.addEventListener("keydown", (e) => {
-      const k = e.key.toLowerCase();
-      if (k === "w") { slVx.value = Math.min(0.35, Number(slVx.value) + 0.05); sendCommand(); }
-      else if (k === "s") { slVx.value = Math.max(-0.35, Number(slVx.value) - 0.05); sendCommand(); }
-      else if (k === "a") { slVy.value = Math.min(0.25, Number(slVy.value) + 0.05); sendCommand(); }
-      else if (k === "d") { slVy.value = Math.max(-0.25, Number(slVy.value) - 0.05); sendCommand(); }
-      else if (k === "q") { slVyaw.value = Math.min(1.0, Number(slVyaw.value) + 0.2); sendCommand(); }
-      else if (k === "e") { slVyaw.value = Math.max(-1.0, Number(slVyaw.value) - 0.2); sendCommand(); }
-      else if (k === " ") { slVx.value = 0; slVy.value = 0; slVyaw.value = 0; sendCommand(); }
-      else if (k === "r") { document.getElementById("btn-reset").click(); }
-      else if (k === "p") { document.getElementById("btn-shove").click(); }
-    });
-
-    function connectWS() {
-      const proto = location.protocol === "https:" ? "wss" : "ws";
-      const ws = new WebSocket(`${proto}://${location.host}/ws/sim`);
-      ws.onopen = () => (document.getElementById("conn-status").textContent = "● Live 50 Hz");
-      ws.onclose = () => {
-        document.getElementById("conn-status").textContent = "● Reconnecting…";
-        setTimeout(connectWS, 1000);
-      };
-      ws.onmessage = (ev) => {
-        const d = JSON.parse(ev.data);
-        for (const b of d.bodies) {
-          const g = bodyGroups.get(b.name);
-          if (!g) continue;
-          g.position.set(b.pos[0], b.pos[1], b.pos[2]);
-          g.quaternion.set(b.quat[1], b.quat[2], b.quat[3], b.quat[0]);
-          if (b.name === "trunk_base") {
-            controls.target.lerp(new THREE.Vector3(b.pos[0], b.pos[2], -b.pos[1]), 0.15);
-          }
-        }
-        document.getElementById("hud-policy").textContent = `policy: ${d.policy}${d.backlash ? " [±1° BL]" : ""}`;
-        document.getElementById("hud-z").textContent = `z: ${d.trunk_z.toFixed(3)} m`;
-        document.getElementById("hud-tilt").textContent = `tilt: ${d.tilt_deg.toFixed(1)}°`;
-        document.getElementById("hud-vel").textContent = `vx: ${d.lin_vel_body[0].toFixed(2)} / ${d.twist_cmd[0].toFixed(2)}`;
-        document.getElementById("hud-batt").textContent = `V: ${d.vin_eff.toFixed(2)}V`;
-        document.getElementById("hud-feet").textContent = `feet: ${d.foot_contacts[0] ? "L" : "-"}${d.foot_contacts[1] ? "R" : "-"}`;
-
-        if (d.s0) {
-          document.getElementById("s0-gate-val").textContent = d.s0.gate.toFixed(2);
-          document.getElementById("s0-gate-bar").style.width = `${Math.round(d.s0.gate * 100)}%`;
-          document.getElementById("s0-beak-val").textContent = d.s0.beak.toFixed(2);
-          document.getElementById("s0-beak-bar").style.width = `${Math.round(d.s0.beak * 100)}%`;
-          document.querySelectorAll(".s0-emo-btn").forEach((b) => {
-            b.classList.toggle("primary", b.getAttribute("data-emo") === d.s0.emotion);
-          });
-        }
-
-        // Update 8x8 ToF heatmap
-        const flatTof = d.tof.flat();
-        for (let i = 0; i < 64; i++) {
-          const v = flatTof[i] || 0;
-          const norm = Math.min(1, v / 2.5);
-          const hue = Math.round(norm * 140);
-          tofCells[i].style.background = v <= 0.01 ? "#1e293b" : `hsl(${hue}, 80%, 55%)`;
-          tofCells[i].textContent = v > 0.01 ? v.toFixed(1) : "";
-        }
-
-        // Update 14 joints
-        const jl = document.getElementById("joints-list");
-        const lim = d.max_torque_limit || 0.64;
-        jl.innerHTML = d.joints
-          .map((j) => {
-            const pct = Math.min(100, (Math.abs(j.torque) / lim) * 100);
-            const col = pct > 85 ? "var(--bad)" : pct > 60 ? "var(--warn)" : "var(--ok)";
-            return `<div class="joint-row"><span>${j.name}</span><div class="bar-bg"><div class="bar-fill" style="width:${pct.toFixed(0)}%;background:${col}"></div></div><span>${j.torque.toFixed(2)}</span></div>`;
-          })
-          .join("");
-      };
-    }
-
-    function animate() {
-      requestAnimationFrame(animate);
-      controls.update();
-      renderer.render(scene, camera);
-    }
-    window.addEventListener("resize", () => {
-      camera.aspect = viewport.clientWidth / viewport.clientHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(viewport.clientWidth, viewport.clientHeight);
-    });
-
-    function drawSimpleLine(svgId, pts, color) {
-      const svg = document.getElementById(svgId);
-      const valid = pts.filter((p) => p.y !== null && Number.isFinite(p.y));
-      if (!valid.length) {
-        svg.innerHTML = `<text x="50%" y="50%" text-anchor="middle" fill="#8b9bb8" font-size="12">No points yet</text>`;
-        return;
-      }
-      const W = 460, H = 180, pad = { l: 48, r: 12, t: 10, b: 24 };
-      const xMin = Math.min(...valid.map((p) => p.x)), xMax = Math.max(xMin + 1, ...valid.map((p) => p.x));
-      let yMin = Math.min(...valid.map((p) => p.y)), yMax = Math.max(...valid.map((p) => p.y));
-      if (Math.abs(yMax - yMin) < 1e-6) { yMin -= 1; yMax += 1; }
-      const sx = (x) => pad.l + ((x - xMin) / (xMax - xMin)) * (W - pad.l - pad.r);
-      const sy = (y) => H - pad.b - ((y - yMin) / (yMax - yMin)) * (H - pad.t - pad.b);
-      const d = valid.map((p, i) => `${i === 0 ? "M" : "L"}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(" ");
-      svg.innerHTML =
-        `<line x1="${pad.l}" y1="${sy(yMin)}" x2="${W - pad.r}" y2="${sy(yMin)}" stroke="#232d42"/>` +
-        `<line x1="${pad.l}" y1="${sy(yMax)}" x2="${W - pad.r}" y2="${sy(yMax)}" stroke="#232d42"/>` +
-        `<text x="${pad.l - 5}" y="${sy(yMax) + 4}" text-anchor="end" fill="#8b9bb8" font-size="10">${yMax.toFixed(1)}</text>` +
-        `<text x="${pad.l - 5}" y="${sy(yMin) + 4}" text-anchor="end" fill="#8b9bb8" font-size="10">${yMin.toFixed(1)}</text>` +
-        `<text x="${W - pad.r}" y="${H - 6}" text-anchor="end" fill="#8b9bb8" font-size="10">${(xMax / 1000).toFixed(0)}k steps</text>` +
-        `<path d="${d}" fill="none" stroke="${color}" stroke-width="2.2"/>`;
-    }
-
-    async function loadTrainingRunMetrics(runName) {
-      if (!runName) return;
-      const rows = await (await fetch(`/api/runs/${encodeURIComponent(runName)}/metrics`)).json();
-      drawSimpleLine("tr-rew", rows.map((r) => ({ x: r.step, y: r.ep_rew_mean })), "#34d399");
-      drawSimpleLine("tr-len", rows.map((r) => ({ x: r.step, y: r.ep_len_mean })), "#38bdf8");
-      drawSimpleLine("tr-tilt", rows.map((r) => ({ x: r.step, y: r.tilt_deg_mean })), "#f5b942");
-      drawSimpleLine("tr-std", rows.map((r) => ({ x: r.step, y: r.policy_std_deg })), "#f472b6");
-      const last = rows[rows.length - 1] || {};
-      const termsEl = document.getElementById("tr-terms");
-      termsEl.innerHTML = Object.entries(last.terms || {})
-        .map(([k, v]) => `<div class="skill-item"><b>${k}</b><div>${Number(v).toFixed(4)}</div></div>`)
-        .join("");
-    }
-
-    async function refreshTrainingRuns() {
-      const runs = await (await fetch("/api/runs")).json();
-      const sel = document.getElementById("train-run-select");
-      const prev = sel.value;
-      sel.innerHTML = runs.map((r) => `<option value="${r.run_name}">${r.run_name} (${r.skill} · ${r.status})</option>`).join("");
-      if (prev && runs.some((r) => r.run_name === prev)) sel.value = prev;
-      const active = runs.find((r) => r.run_name === sel.value) || runs[0];
-      if (active) {
-        document.getElementById("train-run-summary").textContent =
-          `status=${active.status} · ${active.steps_per_sec || "—"} sps · mean_rew=${active.mean_ep_reward ?? "—"}`;
-        await loadTrainingRunMetrics(active.run_name);
-      }
-    }
-
-    document.getElementById("tab-sim").onclick = () => {
-      document.getElementById("view-sim").style.display = "grid";
-      document.getElementById("view-train").style.display = "none";
-      document.getElementById("tab-sim").classList.add("primary");
-      document.getElementById("tab-train").classList.remove("primary");
-    };
-    document.getElementById("tab-train").onclick = async () => {
-      document.getElementById("view-sim").style.display = "none";
-      document.getElementById("view-train").style.display = "block";
-      document.getElementById("tab-train").classList.add("primary");
-      document.getElementById("tab-sim").classList.remove("primary");
-      await refreshTrainingRuns();
-    };
-    document.getElementById("train-run-select").onchange = (e) => loadTrainingRunMetrics(e.target.value);
-    document.getElementById("btn-refresh-runs").onclick = refreshTrainingRuns;
-    setInterval(() => {
-      if (document.getElementById("view-train").style.display === "block") refreshTrainingRuns();
-    }, 5000);
-
-    await initSidebar();
-    await loadSceneMeshes();
-    connectWS();
-    animate();
-  </script>
+  <script type="module" src="/static/app.js"></script>
 </body>
 </html>

@@ -1,0 +1,196 @@
+"""Tests for the Autonomous Companion brain, vitals, dispatcher, and MargotDuck Hub API."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from margot_duck.companion import (
+    CompanionAgent,
+    CompanionVitals,
+    PerceptionFrame,
+    RuleBasedDirector,
+    clamp_twist,
+)
+from margot_duck.contract import (
+    ANG_VEL_Z_RANGE,
+    LIN_VEL_X_RANGE,
+    LIN_VEL_Y_RANGE,
+    get_robot_assets_dir,
+)
+from margot_duck.studio.server import create_app
+
+HAS_UPSTREAM = (get_robot_assets_dir() / "robot_walk.xml").exists()
+
+
+class _FakeDispatcher:
+    def __init__(self) -> None:
+        self.emotions: list[str] = []
+        self.twists: list[tuple[float, float, float]] = []
+        self.heads: list[tuple[float, float, float, float]] = []
+        self.tricks: list[str] = []
+        self.returned_s0: int = 0
+
+    def available_tricks(self) -> list[str]:
+        return [
+            "s0-colab",
+            "velstand-colab",
+            "roulade-colab",
+            "kick-right-colab",
+            "sit-stand-colab",
+            "one-leg-colab",
+            "hop-colab",
+            "sprint-colab",
+        ]
+
+    def set_emotion(self, emotion: str) -> None:
+        self.emotions.append(emotion)
+
+    def set_twist(self, vx: float, vy: float, vyaw: float) -> None:
+        self.twists.append((vx, vy, vyaw))
+
+    def set_head(self, head: tuple[float, float, float, float]) -> None:
+        self.heads.append(head)
+
+    def activate_trick(self, bundle_name: str) -> bool:
+        self.tricks.append(bundle_name)
+        return True
+
+    def return_to_s0(self) -> None:
+        self.returned_s0 += 1
+
+
+def test_companion_velocity_clamp_and_tof_perception() -> None:
+    vx, vy, vyaw = clamp_twist(9.9, -9.9, 5.0)
+    assert LIN_VEL_X_RANGE[0] <= vx <= LIN_VEL_X_RANGE[1]
+    assert LIN_VEL_Y_RANGE[0] <= vy <= LIN_VEL_Y_RANGE[1]
+    assert ANG_VEL_Z_RANGE[0] <= vyaw <= ANG_VEL_Z_RANGE[1]
+
+    # Obstacle dead-ahead on the right -> should pick left clear_side
+    tof = np.full((8, 8), 2.5, dtype=np.float32)
+    tof[2:6, 3:7] = 0.22
+    perc = PerceptionFrame.from_sim_telemetry(
+        sim_time=1.0,
+        trunk_z=0.145,
+        tilt_deg=2.0,
+        lin_vel_body=(0.0, 0.0, 0.0),
+        duck_pos_xy=(0.0, 0.0),
+        duck_yaw_rad=0.0,
+        tof_grid=tof,
+        target_xy=(1.0, 1.0),
+    )
+    assert perc.nearest_obstacle_m == pytest.approx(0.22, abs=1e-3)
+    assert perc.clear_side == "left"
+    assert perc.target_distance_m == pytest.approx(np.hypot(1.0, 1.0), abs=1e-2)
+    assert perc.target_bearing_rad == pytest.approx(np.pi / 4.0, abs=1e-2)
+    assert not perc.fallen
+
+
+def test_companion_director_reflex_avoidance_and_chat() -> None:
+    director = RuleBasedDirector(seed=7)
+    vitals = CompanionVitals(autonomous_enabled=True)
+
+    # Fall reflex triggers recovery + alarm quack
+    fallen_p = PerceptionFrame(sim_time=2.0, trunk_z=0.05, tilt_deg=65.0, fallen=True)
+    d_fall = director.decide_autonomous(fallen_p, vitals)
+    assert d_fall.source == "reflex"
+    assert d_fall.goal == "recover"
+    assert d_fall.quack == "alarm"
+
+    # Obstacle avoidance turns toward clear side with zero forward speed
+    obs_p = PerceptionFrame(sim_time=3.0, nearest_obstacle_m=0.25, clear_side="right")
+    d_obs = director.decide_autonomous(obs_p, vitals)
+    assert d_obs.goal == "avoid_obstacle"
+    assert d_obs.twist is not None and d_obs.twist[0] == 0.0 and d_obs.twist[2] < 0.0
+
+    # Natural-language trick + emotion matching
+    avail = ["s0-colab", "roulade-colab", "kick-right-colab", "one-leg-colab"]
+    d_trick = director.decide_utterance("Please do a somersault!", PerceptionFrame(), vitals, avail)
+    assert d_trick.trick == "roulade-colab"
+    assert d_trick.quack == "playful"
+
+    d_emo = director.decide_utterance("Be curious for me", PerceptionFrame(), vitals, avail)
+    assert d_emo.emotion == "curious"
+
+
+def test_companion_agent_trick_auto_return_to_s0() -> None:
+    disp = _FakeDispatcher()
+    agent = CompanionAgent(disp, director=RuleBasedDirector(seed=1), tick_interval_s=0.1)
+
+    d = agent.handle_utterance("Kick the ball!", PerceptionFrame(sim_time=1.0))
+    assert d.trick == "kick-right-colab"
+    assert disp.tricks == ["kick-right-colab"]
+    assert agent.state_dict()["active_trick"] == "kick-right-colab"
+
+    # Advance sim past trick duration -> must auto-return to S0 student
+    agent.tick(PerceptionFrame(sim_time=7.0))
+    assert disp.returned_s0 == 1
+    assert agent.state_dict()["active_trick"] is None
+    assert agent.vitals.tricks_performed == 1
+
+
+def test_hub_static_catalog_runs_and_hardware_endpoints() -> None:
+    app = create_app()
+    client = TestClient(app)
+
+    assert client.get("/").status_code == 200
+    assert client.get("/static/styles.css").status_code == 200
+    assert client.get("/static/app.js").status_code == 200
+
+    ov = client.get("/api/hub/overview")
+    assert ov.status_code == 200
+    ov_data = ov.json()
+    assert ov_data["custom_policies"] >= 6
+    assert ov_data["s0_emotions"] == 21
+
+    cat = client.get("/api/policies/catalog").json()
+    names = {c["name"] for c in cat}
+    assert "s0-colab" in names
+    assert "velstand-colab" in names
+
+    runs = client.get("/api/runs/all").json()
+    assert len(runs) >= 6
+
+    cmd_resp = client.post(
+        "/api/training/command",
+        json={"skill": "one_leg", "gpu": "L4", "num_envs": 2048, "iterations": 500, "target": "colab_warp"},
+    )
+    assert cmd_resp.status_code == 200
+    assert "MARGOT_SKILL=one_leg" in cmd_resp.json()["command"]
+
+    hw = client.get("/api/hardware/status").json()
+    assert hw["custom_bundles_ready"] >= 6
+    assert hw["s0_ready"] is True
+
+    # Dry-run hardware validator on committed velstand-colab ONNX
+    vel = next(c for c in cat if c["name"] == "velstand-colab")
+    dry = client.post(
+        "/api/hardware/dry-deploy",
+        json={"onnx_path": vel["onnx_path"], "host": "microduck.local", "slot": "walk"},
+    )
+    assert dry.status_code == 200
+    assert "robotctl policy load walk" in dry.json()["output"]
+
+
+@pytest.mark.upstream
+@pytest.mark.skipif(not HAS_UPSTREAM, reason="Run ./scripts/setup.sh first")
+def test_hub_live_companion_integration_with_sim() -> None:
+    app = create_app()
+    client = TestClient(app)
+
+    r_chat = client.post("/api/companion/chat", json={"message": "Be happy and wag!"})
+    assert r_chat.status_code == 200
+    assert r_chat.json()["directive"]["emotion"] == "happy"
+
+    r_int = client.post("/api/companion/interact", json={"kind": "treat"})
+    assert r_int.status_code == 200
+    assert r_int.json()["state"]["vitals"]["interactions_count"] >= 2
+
+    r_wp = client.post("/api/companion/target", json={"x": 0.8, "y": -0.3})
+    assert r_wp.status_code == 200
+    assert r_wp.json()["target_xy"] == [0.8, -0.3]
+
+    r_pause = client.post("/api/sim/pause", json={"paused": True})
+    assert r_pause.status_code == 200
+    assert r_pause.json()["paused"] is True

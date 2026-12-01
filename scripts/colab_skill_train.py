@@ -1,0 +1,754 @@
+#!/usr/bin/env -S colab run --gpu T4 --timeout 0
+"""Google Colab GPU trainer for custom 61D -> 14D MicroDuck skills on MuJoCo Warp.
+
+Trains custom skills (`one_leg`, `hop`, `sprint`, `bow`, `nod_dance`) directly on
+2,048 parallel MicroDucks with BAM M6 + ±1 deg gear backlash + 16 ms actuator delay
++ random pushes, using the exact frozen 61D observation / 14D action contract.
+
+Enforces Hard Invariants from AGENTS.md:
+  - Frozen 61D obs / 14D action / 50 Hz ONNX contract
+  - Baked Welford observation normalizer inside ONNX with < 1e-4 ORT parity check
+  - Symmetry augmentation ONLY on symmetric skills (`hop`, `sprint`, `bow`);
+    strictly disabled on asymmetric skills (`one_leg`, `nod_dance`)
+  - Hardware safety shaping (vertical landing acceleration & action-rate penalties)
+
+Usage (inside a Colab session):
+    colab exec -s microduck --timeout 0 \
+      --env MARGOT_SKILL=one_leg \
+      --env MARGOT_NUM_ENVS=2048 \
+      --env MARGOT_ITERS=500 \
+      --env MARGOT_RUN_NAME=colab-one-leg-v1 \
+      --env MARGOT_OUT_DIR=/content/out/colab-one-leg-v1 \
+      -f scripts/colab_skill_train.py
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import textwrap
+from pathlib import Path
+
+RL_REPO_URL = "https://github.com/pollen-robotics/microduck_rl.git"
+RL_BRANCH = "develop"
+RL_DIR = Path("/content/microduck_rl")
+
+WORKER_CODE = textwrap.dedent(
+    r'''
+from __future__ import annotations
+
+import copy
+import json
+import math
+import os
+import time
+from pathlib import Path
+
+import numpy as np
+import onnxruntime as ort
+import torch
+import torch.nn as nn
+
+import mjlab_microduck.tasks  # noqa: F401
+from mjlab.envs import ManagerBasedRlEnv
+from mjlab_microduck.robot.microduck_constants import MICRODUCK_ALLCOLLISIONS_BACKLASH_ROBOT_CFG
+from mjlab_microduck.tasks.backlash import make_backlash_variant
+from mjlab_microduck.tasks.microduck_velstand_env_cfg import make_microduck_velstand_env_cfg
+
+OBS_DIM = 61
+ACT_DIM = 14
+CTRL_DT = 0.02
+
+# Exact MicroDuck left-right symmetry permutation (verified in src/margot_duck/contract.py)
+# Joint order: 0-4 left leg, 5-8 neck/head, 9-13 right leg
+JOINT_MIRROR_PERM = [9, 10, 11, 12, 13, 5, 6, 7, 8, 0, 1, 2, 3, 4]
+JOINT_MIRROR_SIGN = [-1.0, -1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -1.0, -1.0, -1.0, -1.0, 1.0, 1.0, 1.0]
+
+SKILL_DEFAULTS: dict[str, dict[str, object]] = {
+    "one_leg": {
+        "use_symmetry": False,  # asymmetric skill: left foot planted, right foot lifted
+        "episode_steps": 350,
+        "fall_tilt_deg": 48.0,
+    },
+    "hop": {
+        "use_symmetry": True,
+        "episode_steps": 350,
+        "fall_tilt_deg": 55.0,
+    },
+    "sprint": {
+        "use_symmetry": True,
+        "episode_steps": 500,
+        "fall_tilt_deg": 52.0,
+    },
+    "bow": {
+        "use_symmetry": True,
+        "episode_steps": 250,
+        "fall_tilt_deg": 68.0,
+    },
+    "nod_dance": {
+        "use_symmetry": False,
+        "episode_steps": 250,
+        "fall_tilt_deg": 50.0,
+    },
+}
+
+
+class RunningNorm(nn.Module):
+    """Online Welford mean/std normalizer that exports cleanly as Sub/Div inside ONNX."""
+
+    def __init__(self, dim: int, eps: float = 1e-6) -> None:
+        super().__init__()
+        self.register_buffer("mean", torch.zeros(1, dim))
+        self.register_buffer("var", torch.ones(1, dim))
+        self.register_buffer("count", torch.tensor(1e-4))
+        self.eps = eps
+
+    @torch.no_grad()
+    def update(self, x: torch.Tensor) -> None:
+        batch_mean = x.mean(dim=0, keepdim=True)
+        batch_var = x.var(dim=0, unbiased=False, keepdim=True)
+        batch_count = float(x.shape[0])
+        delta = batch_mean - self.mean
+        tot = self.count + batch_count
+        new_mean = self.mean + delta * (batch_count / tot)
+        m_a = self.var * self.count
+        m_b = batch_var * batch_count
+        m2 = m_a + m_b + (delta ** 2) * self.count * batch_count / tot
+        self.mean.copy_(new_mean)
+        self.var.copy_(torch.clamp(m2 / tot, min=1e-6))
+        self.count.copy_(tot)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        std = torch.sqrt(self.var + self.eps).clamp(min=1e-3)
+        return torch.clamp((x - self.mean) / std, -10.0, 10.0)
+
+
+class SkillActorMLP(nn.Module):
+    """61 -> 256 -> 256 -> 128 -> 14 ELU MLP matching MicroDuck 61D/14D contract."""
+
+    def __init__(self, obs_dim: int = OBS_DIM, act_dim: int = ACT_DIM) -> None:
+        super().__init__()
+        self.norm = RunningNorm(obs_dim)
+        self.net = nn.Sequential(
+            nn.Linear(obs_dim, 256),
+            nn.ELU(),
+            nn.Linear(256, 256),
+            nn.ELU(),
+            nn.Linear(256, 128),
+            nn.ELU(),
+            nn.Linear(128, act_dim),
+        )
+        nn.init.orthogonal_(self.net[-1].weight, gain=0.05)
+        nn.init.zeros_(self.net[-1].bias)
+
+    def forward(self, obs: torch.Tensor) -> torch.Tensor:
+        return self.net(self.norm(obs))
+
+
+class SkillActorCritic(nn.Module):
+    def __init__(self, obs_dim: int = OBS_DIM, act_dim: int = ACT_DIM, log_std_init: float = -0.8) -> None:
+        super().__init__()
+        self.actor = SkillActorMLP(obs_dim, act_dim)
+        self.log_std = nn.Parameter(torch.full((act_dim,), log_std_init))
+        self.critic = nn.Sequential(
+            nn.Linear(obs_dim, 256),
+            nn.ELU(),
+            nn.Linear(256, 256),
+            nn.ELU(),
+            nn.Linear(256, 128),
+            nn.ELU(),
+            nn.Linear(128, 1),
+        )
+
+    def act_dist(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        mean = self.actor(obs)
+        std = torch.exp(torch.clamp(self.log_std, -2.5, 0.25)).expand_as(mean)
+        value = self.critic(self.actor.norm(obs)).squeeze(-1)
+        return mean, std, value
+
+
+class BakedExportWrapper(nn.Module):
+    """Export-only wrapper baking frozen normalizer mean/std inside ONNX."""
+
+    def __init__(self, actor: SkillActorMLP) -> None:
+        super().__init__()
+        std = torch.sqrt(actor.norm.var + actor.norm.eps).clamp(min=1e-3)
+        self.register_buffer("obs_mean", actor.norm.mean.detach().clone())
+        self.register_buffer("obs_std", std.detach().clone())
+        self.net = copy.deepcopy(actor.net)
+
+    def forward(self, obs: torch.Tensor) -> torch.Tensor:
+        x = torch.clamp((obs - self.obs_mean) / self.obs_std, -10.0, 10.0)
+        return self.net(x)
+
+
+def export_baked_onnx(actor: SkillActorMLP, out_path: Path) -> float:
+    actor.eval()
+    wrapper = BakedExportWrapper(actor).cpu().eval()
+    dummy = torch.zeros(1, OBS_DIM, dtype=torch.float32)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    torch.onnx.export(
+        wrapper,
+        dummy,
+        str(out_path),
+        input_names=["obs"],
+        output_names=["actions"],
+        opset_version=17,
+        dynamo=False,
+    )
+    sess = ort.InferenceSession(str(out_path), providers=["CPUExecutionProvider"])
+    rng = np.random.default_rng(77)
+    test_x = rng.standard_normal((16, OBS_DIM)).astype(np.float32)
+    with torch.no_grad():
+        pt_y = wrapper(torch.from_numpy(test_x)).numpy()
+    ort_y = np.vstack([sess.run(None, {"obs": test_x[i : i + 1]})[0] for i in range(16)])
+    max_err = float(np.max(np.abs(pt_y - ort_y)))
+    assert max_err < 1e-4, f"ONNX parity error exceeded 1e-4: {max_err}"
+    print(f"[skill] Exported {out_path} ({out_path.stat().st_size} B, ORT err={max_err:.2e})", flush=True)
+    return max_err
+
+
+def mirror_obs_and_action(
+    obs: torch.Tensor,
+    act: torch.Tensor,
+    perm: torch.Tensor,
+    sign: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Exact left-right reflection of 61D obs and 14D action on GPU."""
+    m_obs = obs.clone()
+    # base_ang_vel: [wx, wy, wz] -> [-wx, wy, -wz]
+    m_obs[:, 0] = -obs[:, 0]
+    m_obs[:, 2] = -obs[:, 2]
+    # projected_gravity: [gx, gy, gz] -> [gx, -gy, gz]
+    m_obs[:, 4] = -obs[:, 4]
+    # joint_pos_rel, joint_vel, last_action
+    m_obs[:, 6:20] = obs[:, 6:20][:, perm] * sign
+    m_obs[:, 20:34] = obs[:, 20:34][:, perm] * sign
+    m_obs[:, 34:48] = obs[:, 34:48][:, perm] * sign
+    # twist_cmd: [vx, vy, vyaw] -> [vx, -vy, -vyaw]
+    m_obs[:, 49] = -obs[:, 49]
+    m_obs[:, 50] = -obs[:, 50]
+    # head_pose_cmd: [neck_p, head_p, head_y, head_r] -> [neck_p, head_p, -head_y, -head_r]
+    m_obs[:, 53] = -obs[:, 53]
+    m_obs[:, 54] = -obs[:, 54]
+    # body_pose_cmd: [dx, dy, dz, roll, pitch, yaw] -> [dx, -dy, dz, -roll, pitch, -yaw]
+    m_obs[:, 56] = -obs[:, 56]
+    m_obs[:, 58] = -obs[:, 58]
+    m_obs[:, 60] = -obs[:, 60]
+
+    m_act = act[:, perm] * sign
+    return m_obs, m_act
+
+
+class WarpCustomSkillEnv:
+    """Batched 2,048-env MuJoCo Warp BAM M6 + ±1 deg backlash env for custom 61D/14D skills."""
+
+    def __init__(self, skill: str, num_envs: int, device: str = "cuda:0") -> None:
+        if skill not in SKILL_DEFAULTS:
+            raise ValueError(f"Unsupported skill {skill!r}; choices={sorted(SKILL_DEFAULTS)}")
+        self.skill = skill
+        self.cfg_meta = SKILL_DEFAULTS[skill]
+        self.use_symmetry = bool(self.cfg_meta["use_symmetry"])
+        self.episode_steps = int(self.cfg_meta["episode_steps"])
+        self.fall_tilt_rad = math.radians(float(self.cfg_meta["fall_tilt_deg"]))
+
+        base_cfg = make_microduck_velstand_env_cfg(rough=False)
+        cfg = make_backlash_variant(base_cfg, MICRODUCK_ALLCOLLISIONS_BACKLASH_ROBOT_CFG)
+        cfg.scene.num_envs = int(num_envs)
+        cfg.episode_length_s = float(self.episode_steps * CTRL_DT + 1.0)
+
+        self.env = ManagerBasedRlEnv(cfg=cfg, device=device)
+        self.dev = torch.device(device)
+        self.N = int(num_envs)
+        self.robot = self.env.scene["robot"]
+
+        site_names = list(self.robot.site_names)
+        self.left_foot_sid = site_names.index("left_foot")
+        self.right_foot_sid = site_names.index("right_foot")
+
+        self.proprio_48 = torch.zeros(self.N, 48, device=self.dev)
+        self.twist_cmd = torch.zeros(self.N, 3, device=self.dev)
+        self.head_cmd = torch.zeros(self.N, 4, device=self.dev)
+        self.body_cmd = torch.zeros(self.N, 6, device=self.dev)
+        self.prev_act = torch.zeros(self.N, ACT_DIM, device=self.dev)
+        self.prev_vz = torch.zeros(self.N, device=self.dev)
+        self.ep_step = torch.zeros(self.N, dtype=torch.long, device=self.dev)
+        self.air_time = torch.zeros(self.N, 2, device=self.dev)
+        self.foot_z0 = 0.015
+
+        self.mirror_perm = torch.tensor(JOINT_MIRROR_PERM, dtype=torch.long, device=self.dev)
+        self.mirror_sign = torch.tensor(JOINT_MIRROR_SIGN, dtype=torch.float32, device=self.dev)
+        self.leg_idx = torch.tensor([0, 1, 2, 3, 4, 9, 10, 11, 12, 13], dtype=torch.long, device=self.dev)
+        self.head_idx = torch.tensor([5, 6, 7, 8], dtype=torch.long, device=self.dev)
+
+    def _sample_commands(self, env_ids: torch.Tensor) -> None:
+        m = int(env_ids.numel())
+        self.twist_cmd[env_ids] = 0.0
+        self.head_cmd[env_ids] = 0.0
+        self.body_cmd[env_ids] = 0.0
+        if self.skill == "sprint":
+            # Forward sprint envelope: mostly fast forward 0.30..0.55 m/s, small gentle turns, 10% quiet stand
+            vx = torch.empty(m, device=self.dev).uniform_(0.25, 0.55)
+            vyaw = torch.empty(m, device=self.dev).uniform_(-0.25, 0.25)
+            still = torch.rand(m, device=self.dev) < 0.08
+            vx[still] = 0.0
+            vyaw[still] = 0.0
+            self.twist_cmd[env_ids, 0] = vx
+            self.twist_cmd[env_ids, 2] = vyaw
+        elif self.skill == "hop":
+            # Optional gentle forward hop bias encoded in twist_cmd[0] in [0.0, 0.12]
+            vx = torch.where(
+                torch.rand(m, device=self.dev) < 0.7,
+                torch.zeros(m, device=self.dev),
+                torch.empty(m, device=self.dev).uniform_(0.0, 0.12),
+            )
+            self.twist_cmd[env_ids, 0] = vx
+
+    def reset_all(self) -> torch.Tensor:
+        obs_dict, _ = self.env.reset()
+        self.proprio_48.copy_(obs_dict["actor"][:, :48])
+        origin_z = self.env.scene.env_origins[:, 2]
+        fl_z = self.robot.data.site_pos_w[:, self.left_foot_sid, 2] - origin_z
+        fr_z = self.robot.data.site_pos_w[:, self.right_foot_sid, 2] - origin_z
+        self.foot_z0 = float(torch.cat([fl_z, fr_z]).median().item())
+        all_ids = torch.arange(self.N, device=self.dev)
+        self._sample_commands(all_ids)
+        self.prev_act.zero_()
+        self.prev_vz.zero_()
+        self.ep_step.zero_()
+        self.air_time.zero_()
+        return self.build_obs()
+
+    def build_obs(self) -> torch.Tensor:
+        return torch.cat([self.proprio_48, self.twist_cmd, self.head_cmd, self.body_cmd], dim=-1)
+
+    def step(self, act_14: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, float]]:
+        obs_dict, _, _term, trunc, _ = self.env.step(act_14)
+        self.proprio_48.copy_(obs_dict["actor"][:, :48])
+
+        r = self.robot.data
+        origin_xy = self.env.scene.env_origins[:, :2]
+        origin_z = self.env.scene.env_origins[:, 2]
+        pos_xy = r.root_link_pos_w[:, :2] - origin_xy
+        trunk_z = r.root_link_pos_w[:, 2] - origin_z
+        grav = r.projected_gravity_b
+        tilt_rad = torch.acos((-grav[:, 2]).clamp(-1.0, 1.0))
+        lin_vel_b = r.root_link_lin_vel_b
+        ang_vel_b = r.root_link_ang_vel_b
+        q_rel = self.proprio_48[:, 6:20]
+        dq = self.proprio_48[:, 20:34]
+
+        fz_l = (r.site_pos_w[:, self.left_foot_sid, 2] - origin_z - self.foot_z0).clamp(min=0.0)
+        fz_r = (r.site_pos_w[:, self.right_foot_sid, 2] - origin_z - self.foot_z0).clamp(min=0.0)
+        left_on = fz_l < 0.008
+        right_on = fz_r < 0.008
+
+        # Update per-foot air time
+        self.air_time[:, 0] = torch.where(left_on, 0.0, self.air_time[:, 0] + CTRL_DT)
+        self.air_time[:, 1] = torch.where(right_on, 0.0, self.air_time[:, 1] + CTRL_DT)
+
+        # Hardware safety shaping: vertical impact acceleration & smooth actions
+        vz = lin_vel_b[:, 2]
+        impact_az = torch.abs(vz - self.prev_vz) / CTRL_DT
+        self.prev_vz.copy_(vz)
+        pen_impact = -0.025 * torch.clamp(impact_az - 14.0, min=0.0)
+        pen_rate = -0.06 * ((act_14 - self.prev_act) ** 2).sum(dim=-1)
+        pen_vel = -0.002 * (dq ** 2).sum(dim=-1)
+        pen_ang_xy = -0.05 * (ang_vel_b[:, :2] ** 2).sum(dim=-1)
+
+        rew_upright = torch.exp(-(grav[:, 0] ** 2 + grav[:, 1] ** 2) / 0.06)
+        rew_head_calm = torch.exp(-(q_rel[:, self.head_idx] ** 2).sum(dim=-1) / 0.12)
+        t_sec = self.ep_step.float() * CTRL_DT
+        primary_metric = torch.zeros(self.N, device=self.dev)
+
+        if self.skill == "one_leg":
+            # Flamingo balance: left foot firmly planted, right foot lifted cleanly >= 3.8 cm
+            # Ramp lift target gently over first 0.6 s so entry from standing is smooth
+            ramp = torch.clamp(t_sec / 0.6, 0.0, 1.0)
+            target_r_lift = 0.042 * ramp
+            r_lift_err = (fz_r - target_r_lift) ** 2
+            l_plant_err = fz_l ** 2
+            rew_flamingo = 4.5 * torch.exp(-r_lift_err / 0.00025) * torch.exp(-l_plant_err / 0.00008)
+            # Bonus when right foot is genuinely airborne and left foot is planted
+            both_clean = ((fz_r > 0.025) & left_on).float()
+            rew_hold = 1.5 * both_clean
+            rew_z = 1.2 * torch.exp(-((trunk_z - 0.118) ** 2) / 0.0005)
+            pen_drift = -1.2 * (pos_xy ** 2).sum(dim=-1)
+            pen_vxy = -0.8 * (lin_vel_b[:, :2] ** 2).sum(dim=-1)
+            rew = (
+                rew_flamingo
+                + rew_hold
+                + 2.2 * rew_upright
+                + rew_z
+                + 0.4 * rew_head_calm
+                + pen_drift
+                + pen_vxy
+                + pen_rate
+                + pen_vel
+                + pen_ang_xy
+                + pen_impact
+            )
+            primary_metric = fz_r
+
+        elif self.skill == "hop":
+            # Rhythmic two-foot hop at 1.4 Hz: crouch smoothly, pop both feet >= 2.2 cm, land soft
+            phase = (t_sec * 1.4) % 1.0
+            in_flight_window = (phase > 0.35) & (phase < 0.72)
+            min_foot_z = torch.minimum(fz_l, fz_r)
+            both_air = (min_foot_z > 0.014).float()
+            # Symmetric crouch-extension trunk height target
+            z_target = torch.where(
+                in_flight_window,
+                torch.full_like(trunk_z, 0.148),
+                torch.full_like(trunk_z, 0.104),
+            )
+            rew_z = 2.0 * torch.exp(-((trunk_z - z_target) ** 2) / 0.0006)
+            rew_hop = torch.where(
+                in_flight_window,
+                4.5 * torch.exp(-((min_foot_z - 0.026) ** 2) / 0.00020) + 1.5 * both_air,
+                1.5 * torch.exp(-((fz_l ** 2 + fz_r ** 2) / 0.00015)),
+            )
+            # Keep left and right feet synchronized during hop
+            pen_asym = -18.0 * ((fz_l - fz_r) ** 2)
+            vx_err = (lin_vel_b[:, 0] - self.twist_cmd[:, 0]) ** 2
+            rew_vx = 1.0 * torch.exp(-vx_err / 0.04)
+            pen_lat = -1.2 * (lin_vel_b[:, 1] ** 2 + ang_vel_b[:, 2] ** 2)
+            rew = (
+                rew_hop
+                + rew_z
+                + rew_vx
+                + 2.0 * rew_upright
+                + 0.4 * rew_head_calm
+                + pen_asym
+                + pen_lat
+                + pen_rate
+                + pen_vel
+                + pen_ang_xy
+                + pen_impact * 1.5
+            )
+            primary_metric = min_foot_z
+
+        elif self.skill == "sprint":
+            # High-speed straight-line sprint with motion-gated tracking + crisp alternating stride
+            cmd_vx = self.twist_cmd[:, 0]
+            cmd_vyaw = self.twist_cmd[:, 2]
+            moving = cmd_vx > 0.05
+            vx = lin_vel_b[:, 0]
+            vy = lin_vel_b[:, 1]
+            vyaw = ang_vel_b[:, 2]
+
+            # Motion-gated velocity tracking: standing frozen when commanded to sprint pays zero
+            motion_gate = torch.clamp(vx / torch.clamp(cmd_vx, min=0.1), 0.0, 1.2)
+            rew_track_vx = torch.where(
+                moving,
+                3.8 * torch.exp(-((vx - cmd_vx) ** 2) / 0.03) * torch.clamp(motion_gate, 0.0, 1.0),
+                1.5 * torch.exp(-(vx ** 2 + vy ** 2) / 0.015),
+            )
+            rew_speed = torch.where(moving, 2.2 * torch.clamp(vx, 0.0, 0.60), torch.zeros_like(vx))
+            rew_yaw = 1.6 * torch.exp(-((vyaw - cmd_vyaw) ** 2) / 0.15)
+            # Reward alternating foot clearance during sprint
+            single_swing = (left_on ^ right_on).float()
+            swing_z = torch.maximum(fz_l, fz_r)
+            rew_gait = torch.where(
+                moving,
+                1.8 * single_swing * torch.exp(-((swing_z - 0.025) ** 2) / 0.0003),
+                0.8 * (left_on & right_on).float(),
+            )
+            rew_z = 1.0 * torch.exp(-((trunk_z - 0.116) ** 2) / 0.0005)
+            pen_lat = -1.5 * (vy ** 2) - 0.8 * (vz ** 2)
+            rew = (
+                rew_track_vx
+                + rew_speed
+                + rew_yaw
+                + rew_gait
+                + 2.0 * rew_upright
+                + rew_z
+                + 0.3 * rew_head_calm
+                + pen_lat
+                + pen_rate
+                + pen_vel
+                + pen_ang_xy
+                + pen_impact
+            )
+            primary_metric = vx
+
+        elif self.skill == "bow":
+            # Polite 4s bow: pitch smoothly to +0.46 rad at t=2s and return upright
+            bell = torch.sin(math.pi * torch.clamp(t_sec / 4.0, 0.0, 1.0)) ** 2
+            target_pitch = 0.46 * bell
+            gx_ref = -torch.sin(target_pitch)
+            rew_bow = 4.2 * torch.exp(-((grav[:, 0] - gx_ref) ** 2 + grav[:, 1] ** 2) / 0.035)
+            rew_feet = 1.5 * torch.exp(-((fz_l ** 2 + fz_r ** 2) / 0.00012))
+            pen_drift = -1.0 * (pos_xy ** 2).sum(dim=-1)
+            rew = rew_bow + rew_feet + pen_drift + pen_rate + pen_vel + pen_impact
+            primary_metric = -grav[:, 0]
+
+        else:  # nod_dance
+            # Rhythmic 1.6 Hz head nod + gentle hip sway with both feet planted
+            sway_roll = 0.16 * torch.sin(2.0 * math.pi * 0.8 * t_sec)
+            nod_pitch = 0.32 * torch.sin(2.0 * math.pi * 1.6 * t_sec)
+            gy_ref = torch.sin(sway_roll)
+            rew_sway = 2.8 * torch.exp(-((grav[:, 1] - gy_ref) ** 2 + grav[:, 0] ** 2) / 0.03)
+            rew_nod = 2.2 * torch.exp(-((q_rel[:, 6] - nod_pitch) ** 2) / 0.04)
+            rew_feet = 1.5 * torch.exp(-((fz_l ** 2 + fz_r ** 2) / 0.00012))
+            pen_drift = -1.0 * (pos_xy ** 2).sum(dim=-1)
+            rew = rew_sway + rew_nod + rew_feet + pen_drift + pen_rate + pen_vel + pen_impact
+            primary_metric = torch.abs(q_rel[:, 6])
+
+        fell = (tilt_rad > self.fall_tilt_rad) | (trunk_z < 0.062)
+        rew = (rew - 3.5 * fell.float()) * CTRL_DT
+
+        self.prev_act.copy_(act_14)
+        self.ep_step += 1
+        dones = fell | trunc | (self.ep_step >= self.episode_steps)
+
+        if dones.any():
+            done_ids = torch.nonzero(dones, as_tuple=False).squeeze(-1)
+            self.env._reset_idx(done_ids)
+            self.env.scene.write_data_to_sim()
+            self.env.sim.forward()
+            self.env.sim.sense()
+            fresh_obs = self.env.observation_manager.compute(update_history=False)
+            self.proprio_48[done_ids] = fresh_obs["actor"][done_ids, :48]
+            self._sample_commands(done_ids)
+            self.prev_act[done_ids] = 0.0
+            self.prev_vz[done_ids] = 0.0
+            self.ep_step[done_ids] = 0
+            self.air_time[done_ids] = 0.0
+
+        stats = {
+            "primary_metric": float(primary_metric.mean().item()),
+            "fall_rate": float(fell.float().mean().item()),
+            "mean_tilt_deg": float(torch.rad2deg(tilt_rad).mean().item()),
+            "mean_impact_az": float(impact_az.mean().item()),
+            "left_lift_mm": float(fz_l.mean().item() * 1000.0),
+            "right_lift_mm": float(fz_r.mean().item() * 1000.0),
+            "mean_vx": float(lin_vel_b[:, 0].mean().item()),
+        }
+        return self.build_obs(), rew, dones, stats
+
+
+def main() -> None:
+    skill = os.environ.get("MARGOT_SKILL", "one_leg")
+    num_envs = int(os.environ.get("MARGOT_NUM_ENVS", "2048"))
+    num_iters = int(os.environ.get("MARGOT_ITERS", "500"))
+    horizon = int(os.environ.get("MARGOT_HORIZON", "24"))
+    run_name = os.environ.get("MARGOT_RUN_NAME", f"colab-{skill}-v1")
+    out_dir = Path(os.environ.get("MARGOT_OUT_DIR", f"/content/out/{run_name}"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    metrics_path = out_dir / "metrics.jsonl"
+    if metrics_path.exists():
+        metrics_path.unlink()
+
+    env = WarpCustomSkillEnv(skill=skill, num_envs=num_envs, device="cuda:0")
+    ac = SkillActorCritic().to(env.dev)
+    opt = torch.optim.AdamW(ac.parameters(), lr=3e-4, eps=1e-5)
+
+    obs = env.reset_all()
+    dev = env.dev
+    N = env.N
+    t_start = time.perf_counter()
+    total_steps = 0
+    last_stats: dict[str, float] = {}
+
+    print(
+        f"[skill] Starting '{skill}' ({run_name}): N={N}, iters={num_iters}, "
+        f"horizon={horizon}, use_symmetry={env.use_symmetry}",
+        flush=True,
+    )
+
+    for it in range(num_iters):
+        obs_buf = torch.zeros(horizon, N, OBS_DIM, device=dev)
+        act_buf = torch.zeros(horizon, N, ACT_DIM, device=dev)
+        logp_buf = torch.zeros(horizon, N, device=dev)
+        rew_buf = torch.zeros(horizon, N, device=dev)
+        done_buf = torch.zeros(horizon, N, device=dev)
+        val_buf = torch.zeros(horizon, N, device=dev)
+
+        prim_vals, fall_rates, tilts, vxs, r_lifts = [], [], [], [], []
+
+        with torch.no_grad():
+            for t in range(horizon):
+                ac.actor.norm.update(obs)
+                mean, std, val = ac.act_dist(obs)
+                dist = torch.distributions.Normal(mean, std)
+                act = dist.sample()
+                logp = dist.log_prob(act).sum(dim=-1)
+
+                obs_buf[t] = obs
+                act_buf[t] = act
+                logp_buf[t] = logp
+                val_buf[t] = val
+
+                obs, rew, dones, st = env.step(act)
+                rew_buf[t] = rew
+                done_buf[t] = dones.float()
+                prim_vals.append(st["primary_metric"])
+                fall_rates.append(st["fall_rate"])
+                tilts.append(st["mean_tilt_deg"])
+                vxs.append(st["mean_vx"])
+                r_lifts.append(st["right_lift_mm"])
+
+            _, _, last_val = ac.act_dist(obs)
+            adv = torch.zeros(horizon, N, device=dev)
+            gae = torch.zeros(N, device=dev)
+            gamma, lam = 0.99, 0.95
+            for t in reversed(range(horizon)):
+                next_nonterm = 1.0 - done_buf[t]
+                next_val = last_val if t == horizon - 1 else val_buf[t + 1]
+                delta = rew_buf[t] + gamma * next_val * next_nonterm - val_buf[t]
+                gae = delta + gamma * lam * next_nonterm * gae
+                adv[t] = gae
+            ret = adv + val_buf
+
+        b_obs = obs_buf.reshape(-1, OBS_DIM)
+        b_act = act_buf.reshape(-1, ACT_DIM)
+        b_logp = logp_buf.reshape(-1)
+        b_adv = adv.reshape(-1)
+        b_adv = (b_adv - b_adv.mean()) / (b_adv.std() + 1e-8)
+        b_ret = ret.reshape(-1)
+
+        # Symmetry data augmentation ONLY for symmetric skills (Hard Invariant #6)
+        if env.use_symmetry:
+            m_obs, m_act = mirror_obs_and_action(b_obs, b_act, env.mirror_perm, env.mirror_sign)
+            b_obs = torch.cat([b_obs, m_obs], dim=0)
+            b_act = torch.cat([b_act, m_act], dim=0)
+            b_logp = torch.cat([b_logp, b_logp], dim=0)
+            b_adv = torch.cat([b_adv, b_adv], dim=0)
+            b_ret = torch.cat([b_ret, b_ret], dim=0)
+
+        batch_size = b_obs.shape[0]
+        mb_size = batch_size // 4
+        lr_now = 3e-4 * (0.15 + 0.85 * 0.5 * (1.0 + math.cos(math.pi * it / max(1, num_iters))))
+        for pg in opt.param_groups:
+            pg["lr"] = lr_now
+
+        v_loss_val, p_loss_val = 0.0, 0.0
+        for _ in range(4):
+            perm = torch.randperm(batch_size, device=dev)
+            for start in range(0, batch_size, mb_size):
+                idx = perm[start : start + mb_size]
+                mean, std, val = ac.act_dist(b_obs[idx])
+                dist = torch.distributions.Normal(mean, std)
+                new_logp = dist.log_prob(b_act[idx]).sum(dim=-1)
+                ratio = torch.exp(new_logp - b_logp[idx])
+                surr1 = ratio * b_adv[idx]
+                surr2 = torch.clamp(ratio, 0.8, 1.2) * b_adv[idx]
+                p_loss = -torch.min(surr1, surr2).mean()
+                v_loss = 0.5 * ((val - b_ret[idx]) ** 2).mean()
+                ent = dist.entropy().sum(dim=-1).mean()
+                loss = p_loss + 0.5 * v_loss - 0.005 * ent
+
+                opt.zero_grad()
+                loss.backward()
+                nn.utils.clip_grad_norm_(ac.parameters(), 1.0)
+                opt.step()
+                v_loss_val = float(v_loss.item())
+                p_loss_val = float(p_loss.item())
+
+        total_steps += horizon * N
+        wall_s = time.perf_counter() - t_start
+        ep_rew_est = float(rew_buf.mean().item() * env.episode_steps)
+        last_stats = {
+            "iteration": it,
+            "step": total_steps,
+            "skill": skill,
+            "ep_rew_mean": round(ep_rew_est, 3),
+            "primary_metric": round(float(np.mean(prim_vals)), 4),
+            "fall_rate": round(float(np.mean(fall_rates)), 5),
+            "mean_tilt_deg": round(float(np.mean(tilts)), 2),
+            "mean_vx": round(float(np.mean(vxs)), 3),
+            "right_lift_mm": round(float(np.mean(r_lifts)), 2),
+            "policy_std": round(float(torch.exp(ac.log_std).mean().item()), 4),
+            "value_loss": round(v_loss_val, 5),
+            "surrogate_loss": round(p_loss_val, 5),
+            "steps_per_sec": round(total_steps / max(wall_s, 1e-3), 1),
+            "wall_s": round(wall_s, 1),
+        }
+        with metrics_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(last_stats) + "\n")
+
+        if it % 25 == 0 or it == num_iters - 1:
+            print(
+                f"[{skill}] iter {it:3d}/{num_iters} | rew={last_stats['ep_rew_mean']:6.1f} | "
+                f"prim={last_stats['primary_metric']:.4f} | tilt={last_stats['mean_tilt_deg']:.1f}deg | "
+                f"fall={last_stats['fall_rate']:.4f} | std={last_stats['policy_std']:.3f} | "
+                f"sps={last_stats['steps_per_sec']:.0f}",
+                flush=True,
+            )
+
+    ckpt_path = out_dir / f"model_{num_iters - 1}.pt"
+    torch.save({"actor": ac.actor.state_dict(), "critic": ac.critic.state_dict(), "log_std": ac.log_std.detach().cpu(), "skill": skill}, ckpt_path)
+    onnx_path = out_dir / "policy.onnx"
+    parity_err = export_baked_onnx(ac.actor, onnx_path)
+
+    summary = {
+        "run_name": run_name,
+        "skill": skill,
+        "task_id": f"MargotWarp-{skill}-Backlash-MicroDuck",
+        "num_envs": num_envs,
+        "max_iterations": num_iters,
+        "total_steps": total_steps,
+        "use_symmetry": env.use_symmetry,
+        "wall_seconds": round(time.perf_counter() - t_start, 1),
+        "onnx_parity_err": parity_err,
+        "final_metrics": last_stats,
+        "checkpoint": ckpt_path.name,
+    }
+    (out_dir / "run_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print(f"[skill] DONE {run_name}! Saved {onnx_path} and {ckpt_path}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
+'''
+)
+
+
+def _ensure_uv(env: dict[str, str]) -> str:
+    local_bin = str(Path.home() / ".local" / "bin")
+    env["PATH"] = f"{local_bin}:{env.get('PATH', '')}"
+    uv_path = shutil.which("uv", path=env["PATH"])
+    if uv_path is None:
+        subprocess.run("curl -LsSf https://astral.sh/uv/install.sh | sh", shell=True, env=env, check=True)
+        uv_path = shutil.which("uv", path=env["PATH"])
+    if uv_path is None:
+        raise RuntimeError("Failed to install uv.")
+    return uv_path
+
+
+def main() -> None:
+    env = os.environ.copy()
+    env.setdefault("MUJOCO_GL", "egl")
+    uv = _ensure_uv(env)
+
+    if not RL_DIR.exists():
+        print(f"[colab_skill] Cloning {RL_REPO_URL} ({RL_BRANCH})...", flush=True)
+        subprocess.run(["git", "clone", "--depth", "1", "-b", RL_BRANCH, RL_REPO_URL, str(RL_DIR)], check=True)
+        subprocess.run([uv, "sync"], cwd=RL_DIR, env=env, check=True)
+        subprocess.run([uv, "pip", "install", "onnx", "onnxruntime"], cwd=RL_DIR, env=env, check=True)
+
+    worker_file = Path("/content/margot_skill_worker.py")
+    worker_file.write_text(WORKER_CODE, encoding="utf-8")
+
+    # Stream child output via PIPE (Colab ipykernel sys.stdout lacks fileno())
+    proc = subprocess.Popen(
+        [uv, "run", "python", str(worker_file)],
+        cwd=RL_DIR,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+    ret = proc.wait()
+    if ret != 0:
+        raise RuntimeError(f"Worker exited with code {ret}")
+
+
+if __name__ == "__main__":
+    main()

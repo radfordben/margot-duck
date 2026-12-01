@@ -47,6 +47,8 @@ duck_app = typer.Typer(help="Control & deploy safely to a real MicroDuck or `duc
 app.add_typer(duck_app, name="duck")
 s0_app = typer.Typer(help="Margot S0 unified walking + 21-emotion reference synthesis, eval & tour rendering.")
 app.add_typer(s0_app, name="s0")
+companion_app = typer.Typer(help="Autonomous Companion brain (Tamagotchi vitals, chat/voice & robotd loop).")
+app.add_typer(companion_app, name="companion")
 
 console = Console()
 
@@ -468,6 +470,52 @@ def s0_render(
     lib = load_reference_library(refs)
     vid, sheet = render_s0_tour(onnx_path, lib, out, backlash=backlash)
     console.print(f"[green]Rendered S0 tour[/green] -> {vid} and {sheet}")
+
+
+@app.command()
+def hub(
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8765, "--port", "-p"),
+    policy: Path | None = typer.Option(None, "--policy", help="Initial ONNX policy to load"),
+    backlash: bool = typer.Option(False, "--backlash", help="Start with ±1 deg gear backlash enabled"),
+) -> None:
+    """Launch the MargotDuck Hub web application (3D Sim, Policies, Training & Companion)."""
+    from margot_duck.studio.server import run_studio
+
+    console.print(f"[bold green]Starting MargotDuck Hub[/bold green] at http://{host}:{port}")
+    run_studio(host=host, port=port, initial_policy=policy, backlash=backlash)
+
+
+@companion_app.command("run")
+def companion_run(
+    socket_path: Path | None = typer.Option(None, "--socket", help="robotd or duck-sim Unix socket"),
+    autonomous: bool = typer.Option(True, "--autonomous/--manual"),
+    hz: float = typer.Option(4.0, "--hz", help="Decision loop frequency"),
+) -> None:
+    """Run the autonomous companion brain against a real MicroDuck or `duck-sim`."""
+    from margot_duck.companion import run_robotd_companion_loop
+
+    console.print(f"[bold green]Running Margot Companion loop[/bold green] ({hz:.1f} Hz, autonomous={autonomous})")
+    run_robotd_companion_loop(socket_path=socket_path, autonomous=autonomous, hz=hz)
+
+
+@companion_app.command("chat")
+def companion_chat(
+    message: str = typer.Argument(..., help="Utterance to send to Margot's companion director"),
+) -> None:
+    """Dry-run a natural-language command through Margot's companion brain."""
+    from margot_duck.companion import (
+        CompanionVitals,
+        LLMDirector,
+        PerceptionFrame,
+        RuleBasedDirector,
+    )
+    from margot_duck.studio.hub_data import build_policy_catalog
+
+    director = LLMDirector(fallback=RuleBasedDirector())
+    avail = [p["name"] for p in build_policy_catalog() if p["group"] == "custom"]
+    directive = director.decide_utterance(message, PerceptionFrame(), CompanionVitals(), avail)
+    console.print_json(json.dumps(directive.to_dict()))
 
 
 if __name__ == "__main__":

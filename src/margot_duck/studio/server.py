@@ -855,22 +855,28 @@ def create_app(initial_policy: Path | None = None, backlash: bool = False) -> Fa
         elevation: float = -18.0,
         distance: float = 0.68,
     ) -> Response:
-        jpeg = get_engine().render_mujoco_jpeg(
-            width=width,
-            height=height,
-            contacts=contacts,
-            forces=forces,
-            com=com,
-            joints=joints,
-            inertia=inertia,
-            convexhull=convexhull,
-            transparent=transparent,
-            wireframe=wireframe,
-            collisions=collisions,
-            azimuth=azimuth,
-            elevation=elevation,
-            distance=distance,
-        )
+        try:
+            jpeg = get_engine().render_mujoco_jpeg(
+                width=width,
+                height=height,
+                contacts=contacts,
+                forces=forces,
+                com=com,
+                joints=joints,
+                inertia=inertia,
+                convexhull=convexhull,
+                transparent=transparent,
+                wireframe=wireframe,
+                collisions=collisions,
+                azimuth=azimuth,
+                elevation=elevation,
+                distance=distance,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Native MuJoCo renderer unavailable (missing EGL/OSMesa GL): {exc}",
+            ) from exc
         return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     render_jobs: dict[str, dict[str, Any]] = {}

@@ -257,6 +257,13 @@ class WarpCustomSkillEnv:
         cfg = make_backlash_variant(base_cfg, MICRODUCK_ALLCOLLISIONS_BACKLASH_ROBOT_CFG)
         cfg.scene.num_envs = int(num_envs)
         cfg.episode_length_s = float(self.episode_steps * CTRL_DT + 1.0)
+        # Keep full BAM M6 + backlash + DR + gentle pushes, but remove prone spawns / topple knocks for upright tricks
+        for ev_name in ("random_prone_init", "topple_push"):
+            if hasattr(cfg, "events") and ev_name in cfg.events:
+                del cfg.events[ev_name]
+        for cur_name in ("prone_init_prob", "topple_push_range"):
+            if hasattr(cfg, "curriculum") and cur_name in cfg.curriculum:
+                del cfg.curriculum[cur_name]
 
         self.env = ManagerBasedRlEnv(cfg=cfg, device=device)
         self.dev = torch.device(device)
@@ -288,9 +295,9 @@ class WarpCustomSkillEnv:
         self.head_cmd[env_ids] = 0.0
         self.body_cmd[env_ids] = 0.0
         if self.skill == "sprint":
-            # Forward sprint envelope: mostly fast forward 0.30..0.55 m/s, small gentle turns, 10% quiet stand
-            vx = torch.empty(m, device=self.dev).uniform_(0.25, 0.55)
-            vyaw = torch.empty(m, device=self.dev).uniform_(-0.25, 0.25)
+            # Forward sprint envelope: mostly fast forward 0.28..0.52 m/s, small gentle turns, 8% quiet stand
+            vx = torch.empty(m, device=self.dev).uniform_(0.28, 0.52)
+            vyaw = torch.empty(m, device=self.dev).uniform_(-0.22, 0.22)
             still = torch.rand(m, device=self.dev) < 0.08
             vx[still] = 0.0
             vyaw[still] = 0.0
@@ -353,35 +360,43 @@ class WarpCustomSkillEnv:
         impact_az = torch.abs(vz - self.prev_vz) / CTRL_DT
         self.prev_vz.copy_(vz)
         pen_impact = -0.025 * torch.clamp(impact_az - 14.0, min=0.0)
-        pen_rate = -0.06 * ((act_14 - self.prev_act) ** 2).sum(dim=-1)
+        pen_rate = -0.05 * ((act_14 - self.prev_act) ** 2).sum(dim=-1)
         pen_vel = -0.002 * (dq ** 2).sum(dim=-1)
-        pen_ang_xy = -0.05 * (ang_vel_b[:, :2] ** 2).sum(dim=-1)
+        pen_ang_xy = -0.04 * (ang_vel_b[:, :2] ** 2).sum(dim=-1)
 
-        rew_upright = torch.exp(-(grav[:, 0] ** 2 + grav[:, 1] ** 2) / 0.06)
-        rew_head_calm = torch.exp(-(q_rel[:, self.head_idx] ** 2).sum(dim=-1) / 0.12)
+        rew_upright = torch.exp(-(grav[:, 0] ** 2 + grav[:, 1] ** 2) / 0.08)
+        rew_head_calm = torch.exp(-(q_rel[:, self.head_idx] ** 2).sum(dim=-1) / 0.14)
         t_sec = self.ep_step.float() * CTRL_DT
         primary_metric = torch.zeros(self.N, device=self.dev)
 
         if self.skill == "one_leg":
-            # Flamingo balance: left foot firmly planted, right foot lifted cleanly >= 3.8 cm
-            # Ramp lift target gently over first 0.6 s so entry from standing is smooth
-            ramp = torch.clamp(t_sec / 0.6, 0.0, 1.0)
+            # Flamingo balance: gate upright/height rewards by lift so standing flat on 2 feet cannot farm reward!
+            ramp = torch.clamp(t_sec / 0.5, 0.0, 1.0)
             target_r_lift = 0.042 * ramp
-            r_lift_err = (fz_r - target_r_lift) ** 2
-            l_plant_err = fz_l ** 2
-            rew_flamingo = 4.5 * torch.exp(-r_lift_err / 0.00025) * torch.exp(-l_plant_err / 0.00008)
-            # Bonus when right foot is genuinely airborne and left foot is planted
-            both_clean = ((fz_r > 0.025) & left_on).float()
-            rew_hold = 1.5 * both_clean
-            rew_z = 1.2 * torch.exp(-((trunk_z - 0.118) ** 2) / 0.0005)
-            pen_drift = -1.2 * (pos_xy ** 2).sum(dim=-1)
-            pen_vxy = -0.8 * (lin_vel_b[:, :2] ** 2).sum(dim=-1)
+            l_plant = torch.exp(-(fz_l ** 2) / 0.00018)
+            lift_gate = torch.clamp(fz_r / 0.018, 0.05, 1.0) * l_plant
+            rew_lift_linear = 140.0 * torch.clamp(fz_r, 0.0, 0.048) * l_plant
+            rew_lift_target = 3.5 * torch.exp(-((fz_r - target_r_lift) ** 2) / 0.0012) * l_plant
+            both_clean = ((fz_r > 0.022) & left_on).float()
+            rew_hold = 3.5 * both_clean
+            # Gentle flamingo leg tuck guidance: right hip_pitch(+0.45), right knee(+0.75), left hip_roll(-0.14)
+            q_flam_err = (
+                (q_rel[:, 1] + 0.14 * ramp) ** 2
+                + (q_rel[:, 11] - 0.45 * ramp) ** 2
+                + (q_rel[:, 12] - 0.75 * ramp) ** 2
+            )
+            rew_tuck = 2.0 * torch.exp(-q_flam_err / 0.35) * l_plant
+            rew_z = 1.2 * torch.exp(-((trunk_z - 0.118) ** 2) / 0.0008) * lift_gate
+            pen_drift = -0.5 * (pos_xy ** 2).sum(dim=-1)
+            pen_vxy = -0.4 * (lin_vel_b[:, :2] ** 2).sum(dim=-1)
             rew = (
-                rew_flamingo
+                rew_lift_linear
+                + rew_lift_target
                 + rew_hold
-                + 2.2 * rew_upright
+                + rew_tuck
+                + 2.0 * rew_upright * lift_gate
                 + rew_z
-                + 0.4 * rew_head_calm
+                + 0.2 * rew_head_calm
                 + pen_drift
                 + pen_vxy
                 + pen_rate
@@ -392,45 +407,47 @@ class WarpCustomSkillEnv:
             primary_metric = fz_r
 
         elif self.skill == "hop":
-            # Rhythmic two-foot hop at 1.4 Hz: crouch smoothly, pop both feet >= 2.2 cm, land soft
+            # Rhythmic two-foot hop at 1.4 Hz: flight-gated upright reward + pushoff vz + symmetric tuck
             phase = (t_sec * 1.4) % 1.0
-            in_flight_window = (phase > 0.35) & (phase < 0.72)
+            in_pushoff = (phase > 0.20) & (phase <= 0.42)
+            in_flight = (phase > 0.35) & (phase < 0.72)
             min_foot_z = torch.minimum(fz_l, fz_r)
-            both_air = (min_foot_z > 0.014).float()
-            # Symmetric crouch-extension trunk height target
+            both_air = (min_foot_z > 0.012).float()
+            hop_gate = torch.where(in_flight, torch.clamp(min_foot_z / 0.015, 0.10, 1.0), torch.ones_like(min_foot_z))
             z_target = torch.where(
-                in_flight_window,
-                torch.full_like(trunk_z, 0.148),
-                torch.full_like(trunk_z, 0.104),
+                in_flight,
+                torch.full_like(trunk_z, 0.152),
+                torch.full_like(trunk_z, 0.100),
             )
-            rew_z = 2.0 * torch.exp(-((trunk_z - z_target) ** 2) / 0.0006)
+            rew_z = 2.4 * torch.exp(-((trunk_z - z_target) ** 2) / 0.0009)
+            rew_push = torch.where(in_pushoff, 4.0 * torch.clamp(vz, 0.0, 0.75), torch.zeros_like(vz))
             rew_hop = torch.where(
-                in_flight_window,
-                4.5 * torch.exp(-((min_foot_z - 0.026) ** 2) / 0.00020) + 1.5 * both_air,
-                1.5 * torch.exp(-((fz_l ** 2 + fz_r ** 2) / 0.00015)),
+                in_flight,
+                160.0 * torch.clamp(min_foot_z, 0.0, 0.035) + 3.5 * both_air,
+                1.2 * torch.exp(-((fz_l ** 2 + fz_r ** 2) / 0.00025)),
             )
-            # Keep left and right feet synchronized during hop
-            pen_asym = -18.0 * ((fz_l - fz_r) ** 2)
+            pen_asym = -15.0 * ((fz_l - fz_r) ** 2)
             vx_err = (lin_vel_b[:, 0] - self.twist_cmd[:, 0]) ** 2
-            rew_vx = 1.0 * torch.exp(-vx_err / 0.04)
-            pen_lat = -1.2 * (lin_vel_b[:, 1] ** 2 + ang_vel_b[:, 2] ** 2)
+            rew_vx = 1.0 * torch.exp(-vx_err / 0.05)
+            pen_lat = -1.0 * (lin_vel_b[:, 1] ** 2 + ang_vel_b[:, 2] ** 2)
             rew = (
                 rew_hop
+                + rew_push
                 + rew_z
                 + rew_vx
-                + 2.0 * rew_upright
-                + 0.4 * rew_head_calm
+                + 1.8 * rew_upright * hop_gate
+                + 0.2 * rew_head_calm
                 + pen_asym
                 + pen_lat
                 + pen_rate
                 + pen_vel
                 + pen_ang_xy
-                + pen_impact * 1.5
+                + pen_impact * 1.2
             )
             primary_metric = min_foot_z
 
         elif self.skill == "sprint":
-            # High-speed straight-line sprint with motion-gated tracking + crisp alternating stride
+            # High-speed straight-line sprint with wide motion-gated gradient + crisp alternating stride
             cmd_vx = self.twist_cmd[:, 0]
             cmd_vyaw = self.twist_cmd[:, 2]
             moving = cmd_vx > 0.05
@@ -438,31 +455,29 @@ class WarpCustomSkillEnv:
             vy = lin_vel_b[:, 1]
             vyaw = ang_vel_b[:, 2]
 
-            # Motion-gated velocity tracking: standing frozen when commanded to sprint pays zero
             motion_gate = torch.clamp(vx / torch.clamp(cmd_vx, min=0.1), 0.0, 1.2)
             rew_track_vx = torch.where(
                 moving,
-                3.8 * torch.exp(-((vx - cmd_vx) ** 2) / 0.03) * torch.clamp(motion_gate, 0.0, 1.0),
-                1.5 * torch.exp(-(vx ** 2 + vy ** 2) / 0.015),
+                3.6 * torch.exp(-((vx - cmd_vx) ** 2) / 0.08) * torch.clamp(motion_gate, 0.0, 1.0),
+                1.5 * torch.exp(-(vx ** 2 + vy ** 2) / 0.02),
             )
-            rew_speed = torch.where(moving, 2.2 * torch.clamp(vx, 0.0, 0.60), torch.zeros_like(vx))
-            rew_yaw = 1.6 * torch.exp(-((vyaw - cmd_vyaw) ** 2) / 0.15)
-            # Reward alternating foot clearance during sprint
+            rew_speed = torch.where(moving, 4.0 * torch.clamp(vx, 0.0, 0.58), torch.zeros_like(vx))
+            rew_yaw = 1.6 * torch.exp(-((vyaw - cmd_vyaw) ** 2) / 0.18)
             single_swing = (left_on ^ right_on).float()
             swing_z = torch.maximum(fz_l, fz_r)
             rew_gait = torch.where(
                 moving,
-                1.8 * single_swing * torch.exp(-((swing_z - 0.025) ** 2) / 0.0003),
+                2.0 * single_swing * torch.clamp(swing_z / 0.025, 0.0, 1.0),
                 0.8 * (left_on & right_on).float(),
             )
-            rew_z = 1.0 * torch.exp(-((trunk_z - 0.116) ** 2) / 0.0005)
-            pen_lat = -1.5 * (vy ** 2) - 0.8 * (vz ** 2)
+            rew_z = 1.0 * torch.exp(-((trunk_z - 0.116) ** 2) / 0.0007)
+            pen_lat = -1.4 * (vy ** 2) - 0.8 * (vz ** 2)
             rew = (
                 rew_track_vx
                 + rew_speed
                 + rew_yaw
                 + rew_gait
-                + 2.0 * rew_upright
+                + 1.8 * rew_upright
                 + rew_z
                 + 0.3 * rew_head_calm
                 + pen_lat

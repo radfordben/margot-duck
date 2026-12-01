@@ -24,6 +24,16 @@ const state = {
   scopeHistory: [], // { tilt, torque, vx }
   recorder: null,
   recordedChunks: [],
+  vis: {
+    contacts: true,
+    com: true,
+    axes: false,
+    collisions: false,
+    xray: false,
+    wireframe: false,
+    tof: false,
+    trail: true,
+  },
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -189,8 +199,14 @@ scene.add(waypointGroup);
 
 // MuJoCo Z-up -> Three.js Y-up coordinate conversion
 const bodyGroups = new Map();
+const visualMaterials = [];
+const collisionMeshes = [];
+
 function mjPosToThree(p) {
   return new THREE.Vector3(p[0], p[2], -p[1]);
+}
+function mjVecToThree(v) {
+  return new THREE.Vector3(v[0], v[2], -v[1]);
 }
 const Z_TO_Y = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 function mjQuatToThree(q) {
@@ -199,18 +215,293 @@ function mjQuatToThree(q) {
   return Z_TO_Y.clone().multiply(qMj);
 }
 
+// --- Pooled 60 FPS MuJoCo Physics Visualization Primitives ---
+// 1. Contact Points + GRF Arrows
+const contactOverlayGroup = new THREE.Group();
+scene.add(contactOverlayGroup);
+const contactPool = [];
+for (let i = 0; i < 24; i++) {
+  const disc = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.011, 0.011, 0.003, 14),
+    new THREE.MeshBasicMaterial({ color: 0x3fb97c })
+  );
+  const arrow = new THREE.ArrowHelper(
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(0, 0, 0),
+    0.1,
+    0xe89b2d,
+    0.022,
+    0.014
+  );
+  disc.visible = false;
+  arrow.visible = false;
+  contactOverlayGroup.add(disc, arrow);
+  contactPool.push({ disc, arrow });
+}
+
+// 2. Center of Mass Sphere + Plumb Line + Support Polygon
+const comGroup = new THREE.Group();
+scene.add(comGroup);
+const comSphere = new THREE.Mesh(
+  new THREE.SphereGeometry(0.018, 18, 18),
+  new THREE.MeshStandardMaterial({ color: 0xe89b2d, emissive: 0xe89b2d, emissiveIntensity: 0.45, roughness: 0.3 })
+);
+const comFloorRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.012, 0.020, 24),
+  new THREE.MeshBasicMaterial({ color: 0x3fb97c, side: THREE.DoubleSide })
+);
+comFloorRing.rotation.x = -Math.PI / 2;
+comFloorRing.position.y = 0.002;
+const comPlumbGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0.14, 0)]);
+const comPlumbLine = new THREE.Line(
+  comPlumbGeo,
+  new THREE.LineBasicMaterial({ color: 0xe89b2d, transparent: true, opacity: 0.85 })
+);
+const supportPolyGeo = new THREE.BufferGeometry().setFromPoints([
+  new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(),
+]);
+const supportPolyLine = new THREE.Line(
+  supportPolyGeo,
+  new THREE.LineBasicMaterial({ color: 0x3fb97c })
+);
+comGroup.add(comSphere, comFloorRing, comPlumbLine, supportPolyLine);
+
+// 3. 14 Actuated Joint Rotation Axes
+const jointAxesGroup = new THREE.Group();
+scene.add(jointAxesGroup);
+const jointAxisPool = [];
+for (let i = 0; i < 14; i++) {
+  const mat = new THREE.MeshBasicMaterial({ color: 0x58a6ff });
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.0028, 0.0028, 0.056, 8), mat);
+  rod.visible = false;
+  jointAxesGroup.add(rod);
+  jointAxisPool.push({ rod, mat });
+}
+
+// 4. VL53L5CX 3D ToF Depth Ray Cone (64 rays + hit dots)
+const tofGroup = new THREE.Group();
+scene.add(tofGroup);
+const tofRayPositions = new Float32Array(64 * 2 * 3);
+const tofRayGeo = new THREE.BufferGeometry();
+tofRayGeo.setAttribute("position", new THREE.BufferAttribute(tofRayPositions, 3));
+const tofRayLines = new THREE.LineSegments(
+  tofRayGeo,
+  new THREE.LineBasicMaterial({ color: 0x58a6ff, transparent: true, opacity: 0.35 })
+);
+const tofDotPositions = new Float32Array(64 * 3);
+const tofDotGeo = new THREE.BufferGeometry();
+tofDotGeo.setAttribute("position", new THREE.BufferAttribute(tofDotPositions, 3));
+const tofDots = new THREE.Points(
+  tofDotGeo,
+  new THREE.PointsMaterial({ color: 0xf3ad47, size: 0.016 })
+);
+tofGroup.add(tofRayLines, tofDots);
+tofGroup.visible = false;
+
+// 5. Trunk Trajectory Breadcrumb Trail
+const MAX_TRAIL_PTS = 300;
+const trailPoints = [];
+const trailPositions = new Float32Array(MAX_TRAIL_PTS * 3);
+const trailGeo = new THREE.BufferGeometry();
+trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPositions, 3));
+trailGeo.setDrawRange(0, 0);
+const trailLine = new THREE.Line(
+  trailGeo,
+  new THREE.LineBasicMaterial({ color: 0xe89b2d, transparent: true, opacity: 0.85 })
+);
+scene.add(trailLine);
+
+function clearTrail() {
+  trailPoints.length = 0;
+  trailGeo.setDrawRange(0, 0);
+}
+
+function applyVisFlags() {
+  contactOverlayGroup.visible = state.vis.contacts;
+  comGroup.visible = state.vis.com;
+  jointAxesGroup.visible = state.vis.axes;
+  tofGroup.visible = state.vis.tof;
+  trailLine.visible = state.vis.trail;
+  for (const m of collisionMeshes) m.visible = state.vis.collisions;
+  for (const mat of visualMaterials) {
+    mat.transparent = state.vis.xray;
+    mat.opacity = state.vis.xray ? 0.26 : 1.0;
+    mat.depthWrite = !state.vis.xray;
+    mat.wireframe = state.vis.wireframe;
+    mat.needsUpdate = true;
+  }
+  $$("[data-vis]").forEach((b) => b.classList.toggle("active", Boolean(state.vis[b.dataset.vis])));
+  $$("[data-vis-chk]").forEach((c) => {
+    c.checked = Boolean(state.vis[c.dataset.visChk]);
+  });
+}
+
+function updateMujocoOverlays(f) {
+  const mv = f.mujoco_vis;
+  if (!mv) return;
+
+  // 1. Contact points + GRF arrows
+  if (state.vis.contacts) {
+    const cons = mv.contacts || [];
+    for (let i = 0; i < contactPool.length; i++) {
+      const slot = contactPool[i];
+      if (i < cons.length) {
+        const c = cons[i];
+        const p = mjPosToThree(c.pos);
+        const fv = mjVecToThree(c.force);
+        const mag = fv.length();
+        slot.disc.visible = true;
+        slot.disc.position.set(p.x, Math.max(0.002, p.y), p.z);
+        if (mag > 0.08) {
+          slot.arrow.visible = true;
+          slot.arrow.position.copy(p);
+          slot.arrow.setDirection(fv.clone().normalize());
+          const len = Math.min(0.32, Math.max(0.03, mag * 0.035));
+          slot.arrow.setLength(len, Math.min(0.028, len * 0.3), 0.014);
+          slot.arrow.setColor(mag > 8.0 ? 0xe5534b : mag > 4.0 ? 0xe89b2d : 0x3fb97c);
+        } else {
+          slot.arrow.visible = false;
+        }
+      } else {
+        slot.disc.visible = false;
+        slot.arrow.visible = false;
+      }
+    }
+  }
+
+  // 2. CoM sphere + plumb line + foot support polygon
+  if (state.vis.com && mv.com) {
+    const c3 = mjPosToThree(mv.com);
+    comSphere.position.copy(c3);
+    comFloorRing.position.set(c3.x, 0.0025, c3.z);
+    const pa = comPlumbGeo.attributes.position.array;
+    pa[0] = c3.x; pa[1] = 0.002; pa[2] = c3.z;
+    pa[3] = c3.x; pa[4] = c3.y; pa[5] = c3.z;
+    comPlumbGeo.attributes.position.needsUpdate = true;
+
+    const fl = mv.foot_soles?.left;
+    const fr = mv.foot_soles?.right;
+    if (fl && fr) {
+      const l3 = mjPosToThree(fl);
+      const r3 = mjPosToThree(fr);
+      const pad = 0.032;
+      const sa = supportPolyGeo.attributes.position.array;
+      const corners = [
+        [l3.x - pad, 0.003, l3.z - pad],
+        [r3.x + pad, 0.003, r3.z - pad],
+        [r3.x + pad, 0.003, r3.z + pad],
+        [l3.x - pad, 0.003, l3.z + pad],
+        [l3.x - pad, 0.003, l3.z - pad],
+      ];
+      corners.forEach((pt, idx) => {
+        sa[idx * 3] = pt[0]; sa[idx * 3 + 1] = pt[1]; sa[idx * 3 + 2] = pt[2];
+      });
+      supportPolyGeo.attributes.position.needsUpdate = true;
+      const minX = Math.min(l3.x, r3.x) - pad;
+      const maxX = Math.max(l3.x, r3.x) + pad;
+      const minZ = Math.min(l3.z, r3.z) - pad;
+      const maxZ = Math.max(l3.z, r3.z) + pad;
+      const inside = c3.x >= minX && c3.x <= maxX && c3.z >= minZ && c3.z <= maxZ;
+      comFloorRing.material.color.setHex(inside ? 0x3fb97c : 0xe5534b);
+      supportPolyLine.material.color.setHex(inside ? 0x3fb97c : 0xe89b2d);
+    }
+  }
+
+  // 3. 14 Actuated Joint Rotation Axes
+  if (state.vis.axes && mv.joint_axes) {
+    const up = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < jointAxisPool.length; i++) {
+      const slot = jointAxisPool[i];
+      const ja = mv.joint_axes[i];
+      if (!ja) {
+        slot.rod.visible = false;
+        continue;
+      }
+      slot.rod.visible = true;
+      slot.rod.position.copy(mjPosToThree(ja.anchor));
+      const dir = mjVecToThree(ja.axis).normalize();
+      slot.rod.quaternion.setFromUnitVectors(up, dir);
+      slot.mat.color.setHex(ja.torque_ratio > 0.78 ? 0xe5534b : ja.torque_ratio > 0.45 ? 0xe89b2d : 0x58a6ff);
+    }
+  }
+
+  // 4. 3D ToF Depth Ray Cone
+  if (state.vis.tof && mv.tof_site && f.tof && f.tof.length === 8) {
+    const origin = mjPosToThree(mv.tof_site.pos);
+    const xm = mv.tof_site.xmat;
+    const fovRad = (45 * Math.PI) / 180;
+    let k = 0;
+    for (let r = 0; r < 8; r++) {
+      const vAng = ((r - 3.5) / 7) * fovRad;
+      for (let c = 0; c < 8; c++) {
+        const hAng = ((c - 3.5) / 7) * fovRad;
+        // Local ray in MuJoCo site frame (+X forward, +Y left, +Z up)
+        const lx = 1.0;
+        const ly = -Math.tan(hAng);
+        const lz = -Math.tan(vAng);
+        const norm = Math.hypot(lx, ly, lz);
+        const rx = lx / norm, ry = ly / norm, rz = lz / norm;
+        const wx = xm[0] * rx + xm[1] * ry + xm[2] * rz;
+        const wy = xm[3] * rx + xm[4] * ry + xm[5] * rz;
+        const wz = xm[6] * rx + xm[7] * ry + xm[8] * rz;
+        const d = Math.min(2.2, Number(f.tof[r][c]) || 1.0);
+        const dir3 = mjVecToThree([wx, wy, wz]);
+        const end = origin.clone().addScaledVector(dir3, d);
+
+        tofRayPositions[k * 6 + 0] = origin.x;
+        tofRayPositions[k * 6 + 1] = origin.y;
+        tofRayPositions[k * 6 + 2] = origin.z;
+        tofRayPositions[k * 6 + 3] = end.x;
+        tofRayPositions[k * 6 + 4] = end.y;
+        tofRayPositions[k * 6 + 5] = end.z;
+
+        tofDotPositions[k * 3 + 0] = end.x;
+        tofDotPositions[k * 3 + 1] = end.y;
+        tofDotPositions[k * 3 + 2] = end.z;
+        k++;
+      }
+    }
+    tofRayGeo.attributes.position.needsUpdate = true;
+    tofDotGeo.attributes.position.needsUpdate = true;
+  }
+
+  // 5. Trunk trajectory trail
+  if (f.duck_pos_xy) {
+    const p3 = new THREE.Vector3(f.duck_pos_xy[0], 0.004, -f.duck_pos_xy[1]);
+    const last = trailPoints[trailPoints.length - 1];
+    if (!last || last.distanceToSquared(p3) > 0.00025) {
+      trailPoints.push(p3);
+      if (trailPoints.length > MAX_TRAIL_PTS) trailPoints.shift();
+      for (let i = 0; i < trailPoints.length; i++) {
+        trailPositions[i * 3 + 0] = trailPoints[i].x;
+        trailPositions[i * 3 + 1] = trailPoints[i].y;
+        trailPositions[i * 3 + 2] = trailPoints[i].z;
+      }
+      trailGeo.setDrawRange(0, trailPoints.length);
+      trailGeo.attributes.position.needsUpdate = true;
+    }
+  }
+}
+
 async function initRobotMeshes() {
-  const entries = await apiJson("/api/scene/meshes");
+  const [entries, collisions] = await Promise.all([
+    apiJson("/api/scene/meshes"),
+    apiJson("/api/scene/collisions"),
+  ]);
   const loader = new STLLoader();
   const meshCache = new Map();
 
-  for (const e of entries) {
-    if (!bodyGroups.has(e.body)) {
+  const ensureBodyGroup = (bodyName) => {
+    if (!bodyGroups.has(bodyName)) {
       const grp = new THREE.Group();
       scene.add(grp);
-      bodyGroups.set(e.body, grp);
+      bodyGroups.set(bodyName, grp);
     }
-    const grp = bodyGroups.get(e.body);
+    return bodyGroups.get(bodyName);
+  };
+
+  for (const e of entries) {
+    const grp = ensureBodyGroup(e.body);
     let geomPromise = meshCache.get(e.mesh);
     if (!geomPromise) {
       geomPromise = new Promise((resolve) => {
@@ -235,6 +526,7 @@ async function initRobotMeshes() {
       roughness: 0.42,
       metalness: 0.12,
     });
+    visualMaterials.push(mat);
     const m = new THREE.Mesh(geom, mat);
     m.castShadow = true;
     m.receiveShadow = true;
@@ -242,6 +534,43 @@ async function initRobotMeshes() {
     m.quaternion.set(e.quat[1], e.quat[2], e.quat[3], e.quat[0]);
     grp.add(m);
   }
+
+  // Build MuJoCo collision primitive hulls (hidden until user toggles Collisions)
+  const colMat = new THREE.MeshBasicMaterial({
+    color: 0x3fb97c,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.55,
+  });
+  for (const c of collisions) {
+    const grp = ensureBodyGroup(c.body);
+    let geom = null;
+    const s = c.size || [0.01, 0.01, 0.01];
+    if (c.type === "box") {
+      geom = new THREE.BoxGeometry(s[0] * 2, s[1] * 2, s[2] * 2);
+    } else if (c.type === "sphere") {
+      geom = new THREE.SphereGeometry(s[0], 12, 12);
+    } else if (c.type === "capsule") {
+      geom = new THREE.CapsuleGeometry(s[0], s[1] * 2, 6, 12);
+      geom.rotateX(Math.PI / 2); // MuJoCo capsule is Z-aligned
+    } else if (c.type === "cylinder") {
+      geom = new THREE.CylinderGeometry(s[0], s[0], s[1] * 2, 12);
+      geom.rotateX(Math.PI / 2);
+    } else if (c.type === "ellipsoid") {
+      geom = new THREE.SphereGeometry(1, 12, 12);
+      geom.scale(s[0], s[1], s[2]);
+    } else if (c.type === "mesh" && c.mesh && meshCache.has(c.mesh)) {
+      geom = await meshCache.get(c.mesh);
+    }
+    if (!geom) continue;
+    const cm = new THREE.Mesh(geom, colMat);
+    cm.position.set(c.pos[0], c.pos[1], c.pos[2]);
+    cm.quaternion.set(c.quat[1], c.quat[2], c.quat[3], c.quat[0]);
+    cm.visible = state.vis.collisions;
+    grp.add(cm);
+    collisionMeshes.push(cm);
+  }
+  applyVisFlags();
 }
 
 function resizeViewport() {
@@ -267,7 +596,6 @@ viewportCanvas.addEventListener("click", async (ev) => {
   const hits = raycaster.intersectObject(floorMesh);
   if (hits.length > 0) {
     const pt = hits[0].point;
-    // Three (x, y, z) -> MuJoCo (x, -z)
     const mjX = Number(pt.x.toFixed(2));
     const mjY = Number((-pt.z).toFixed(2));
     try {
@@ -300,6 +628,9 @@ function animate3D() {
   } else if (state.camMode === "side") {
     controls.target.lerp(duckCenterThree, 0.2);
     camera.position.lerp(duckCenterThree.clone().add(new THREE.Vector3(0.0, 0.14, 0.60)), 0.12);
+  } else if (state.camMode === "top") {
+    controls.target.lerp(duckCenterThree, 0.2);
+    camera.position.lerp(duckCenterThree.clone().add(new THREE.Vector3(0.02, 0.95, 0.02)), 0.12);
   }
   controls.update();
   renderer.render(scene, camera);
@@ -463,6 +794,9 @@ function applySimFrame(f) {
     }
   }
 
+  // Update live 60 FPS MuJoCo physics overlays (GRF arrows, CoM, joint axes, ToF rays, trail)
+  updateMujocoOverlays(f);
+
   // Update waypoint beacon
   const wp = f.companion?.target_xy;
   if (wp && wp.length === 2) {
@@ -500,6 +834,16 @@ function applySimFrame(f) {
   $("#hud-mode-pill").textContent = `${f.policy_bundle} · ${f.policy_mode}`;
   const fc = f.foot_contacts || [true, true];
   $("#hud-feet-pill").textContent = `L${fc[0] ? "●" : "○"} R${fc[1] ? "●" : "○"}`;
+  if (f.mujoco_vis) {
+    const grf = Number(f.mujoco_vis.total_grf_n || 0);
+    $("#hud-grf-pill").textContent = `GRF ${grf.toFixed(1)} N`;
+    $("#mj-grf-val").textContent = `${grf.toFixed(2)} N`;
+    $("#mj-ncon-val").textContent = String(f.mujoco_vis.ncon || 0);
+    if (f.mujoco_vis.com) {
+      $("#mj-com-xy").textContent = `${f.mujoco_vis.com[0].toFixed(2)}, ${f.mujoco_vis.com[1].toFixed(2)}`;
+      $("#mj-com-z").textContent = `${f.mujoco_vis.com[2].toFixed(3)} m`;
+    }
+  }
   if (f.duck_pos_xy) {
     $("#hud-pos-label").textContent = `xy (${f.duck_pos_xy[0].toFixed(2)}, ${f.duck_pos_xy[1].toFixed(2)}) · z ${f.trunk_z.toFixed(3)} m`;
   }
@@ -976,11 +1320,134 @@ function wireUI() {
     });
   });
 
+  // MuJoCo 60 FPS visualization overlay toggles (HUD pills + dock checkboxes stay in sync)
+  $$("[data-vis]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.vis;
+      state.vis[k] = !state.vis[k];
+      applyVisFlags();
+    });
+  });
+  $$("[data-vis-chk]").forEach((chk) => {
+    chk.addEventListener("change", () => {
+      state.vis[chk.dataset.visChk] = chk.checked;
+      applyVisFlags();
+    });
+  });
+  $("#btn-clear-trail").addEventListener("click", () => {
+    clearTrail();
+    showToast("Cleared trajectory trail");
+  });
+
+  // Native MuJoCo MjvOption Inspector Modal
+  const openMujocoSnapModal = () => {
+    const flags = {
+      contacts: state.vis.contacts,
+      forces: state.vis.contacts,
+      com: state.vis.com,
+      joints: state.vis.axes,
+      inertia: false,
+      convexhull: false,
+      collisions: state.vis.collisions,
+      transparent: state.vis.xray,
+      wireframe: state.vis.wireframe,
+      azimuth: 135,
+      elevation: -18,
+      distance: 0.68,
+    };
+    openModal(
+      "Native MuJoCo MjvOption Renderer",
+      `<div style="display:grid;gap:12px;">
+        <div style="background:#0d0f12;border:1px solid var(--border);border-radius:8px;overflow:hidden;min-height:360px;display:grid;place-items:center;">
+          <img id="mj-snap-img" alt="Native MuJoCo render" style="width:100%;max-height:460px;object-fit:contain;display:block;" />
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:12px;">
+          <label><input type="checkbox" data-mjs="contacts" ${flags.contacts ? "checked" : ""}/> Contact Points</label>
+          <label><input type="checkbox" data-mjs="forces" ${flags.forces ? "checked" : ""}/> Contact Forces</label>
+          <label><input type="checkbox" data-mjs="com" ${flags.com ? "checked" : ""}/> Center of Mass</label>
+          <label><input type="checkbox" data-mjs="joints" ${flags.joints ? "checked" : ""}/> Joint Axes</label>
+          <label><input type="checkbox" data-mjs="inertia" /> Inertia Ellipsoids</label>
+          <label><input type="checkbox" data-mjs="convexhull" /> Convex Hulls</label>
+          <label><input type="checkbox" data-mjs="collisions" ${flags.collisions ? "checked" : ""}/> Collision Geoms</label>
+          <label><input type="checkbox" data-mjs="transparent" ${flags.transparent ? "checked" : ""}/> Transparent Skin</label>
+          <label><input type="checkbox" data-mjs="wireframe" ${flags.wireframe ? "checked" : ""}/> Wireframe</label>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;font-size:12px;">
+          <label>Azimuth <input type="range" id="mjs-az" min="0" max="360" value="135" /></label>
+          <label>Elevation <input type="range" id="mjs-el" min="-75" max="15" value="-18" /></label>
+          <label>Distance <input type="range" id="mjs-dist" min="0.35" max="1.6" step="0.05" value="0.68" /></label>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button class="btn btn-primary btn-sm" id="mjs-refresh">Render Fresh Frame</button>
+          <span id="mjs-status" style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);">Rendering via mujoco.Renderer...</span>
+        </div>
+      </div>`
+    );
+
+    const refreshSnap = () => {
+      const qs = new URLSearchParams();
+      $$("[data-mjs]").forEach((el) => qs.set(el.dataset.mjs, el.checked ? "true" : "false"));
+      qs.set("azimuth", $("#mjs-az").value);
+      qs.set("elevation", $("#mjs-el").value);
+      qs.set("distance", $("#mjs-dist").value);
+      qs.set("t", String(Date.now()));
+      $("#mjs-status").textContent = "Rendering native MuJoCo frame...";
+      const img = $("#mj-snap-img");
+      img.onload = () => {
+        $("#mjs-status").textContent = `Rendered from live sim (az=${$("#mjs-az").value}°, el=${$("#mjs-el").value}°, d=${$("#mjs-dist").value}m)`;
+      };
+      img.src = `/api/sim/mujoco_frame.jpg?${qs.toString()}`;
+    };
+    $("#mjs-refresh").addEventListener("click", refreshSnap);
+    $$("[data-mjs]").forEach((el) => el.addEventListener("change", refreshSnap));
+    ["#mjs-az", "#mjs-el", "#mjs-dist"].forEach((s) => $(s).addEventListener("change", refreshSnap));
+    refreshSnap();
+  };
+
+  // On-demand MuJoCo MP4 + 3x3 Contact Sheet Renderer
+  const triggerRenderMp4 = async () => {
+    showToast("Rendering MuJoCo MP4 + contact sheet in background...");
+    try {
+      const job = await apiJson("/api/sim/render_clip", {
+        method: "POST",
+        body: JSON.stringify({
+          duration_s: 4.0,
+          spawn_mode: "standing",
+          vx: parseFloat($("#sl-vx").value) || 0.0,
+          vyaw: parseFloat($("#sl-vyaw").value) || 0.0,
+        }),
+      });
+      const poll = setInterval(async () => {
+        const st = await apiJson(`/api/sim/render_jobs/${job.job_id}`);
+        if (st.status === "completed") {
+          clearInterval(poll);
+          openModal(
+            "MuJoCo Rollout MP4 & 3×3 Contact Sheet",
+            `<div style="display:grid;gap:12px;">
+              <video src="${st.video_url}" controls autoplay loop muted style="width:100%;border-radius:8px;border:1px solid var(--border);"></video>
+              <img src="${st.sheet_url}" alt="Contact sheet" style="width:100%;border-radius:8px;border:1px solid var(--border);" />
+            </div>`
+          );
+        } else if (st.status === "failed") {
+          clearInterval(poll);
+          showToast(`Render failed: ${st.error}`);
+        }
+      }, 2000);
+    } catch (e) {
+      showToast(`Render error: ${e.message}`);
+    }
+  };
+
+  $("#btn-mujoco-snap").addEventListener("click", openMujocoSnapModal);
+  $("#btn-dock-mujoco-snap").addEventListener("click", openMujocoSnapModal);
+  $("#btn-render-mp4").addEventListener("click", triggerRenderMp4);
+  $("#btn-dock-render-mp4").addEventListener("click", triggerRenderMp4);
+
   // Waypoint click mode
   $("#btn-waypoint-mode").addEventListener("click", (ev) => {
     state.waypointMode = !state.waypointMode;
     ev.target.classList.toggle("active", state.waypointMode);
-    ev.target.textContent = `Click-to-Follow: ${state.waypointMode ? "On" : "Off"}`;
+    ev.target.textContent = `Follow Click: ${state.waypointMode ? "On" : "Off"}`;
     if (state.waypointMode) showToast("Click anywhere on the 3D floor to send Margot there");
   });
 
@@ -988,7 +1455,7 @@ function wireUI() {
   $("#btn-record-canvas").addEventListener("click", (ev) => {
     if (state.recorder && state.recorder.state === "recording") {
       state.recorder.stop();
-      ev.target.textContent = "Record WebM";
+      ev.target.textContent = "Rec WebM";
       ev.target.classList.remove("active");
       return;
     }
@@ -1009,7 +1476,7 @@ function wireUI() {
         showToast("Saved WebM recording");
       };
       state.recorder.start();
-      ev.target.textContent = "Stop Recording";
+      ev.target.textContent = "Stop Rec";
       ev.target.classList.add("active");
       showToast("Recording 3D viewport...");
     } catch (e) {
@@ -1017,10 +1484,22 @@ function wireUI() {
     }
   });
 
-  // Topbar audio / pause / reset
+  // Topbar speed / pause / single-step / audio / reset
+  $("#sel-sim-speed").addEventListener("change", async (ev) => {
+    const speed = parseFloat(ev.target.value) || 1.0;
+    await apiJson("/api/sim/speed", { method: "POST", body: JSON.stringify({ speed }) });
+    showToast(`MuJoCo speed: ${speed}x`);
+  });
+
+  $("#btn-step-sim").addEventListener("click", async () => {
+    state.paused = true;
+    $("#btn-pause-sim").textContent = "Resume";
+    await apiJson("/api/sim/step", { method: "POST" });
+  });
+
   $("#btn-audio-toggle").addEventListener("click", (ev) => {
     state.audioEnabled = !state.audioEnabled;
-    ev.target.textContent = `Quack Audio: ${state.audioEnabled ? "On" : "Off"}`;
+    ev.target.textContent = `Quack: ${state.audioEnabled ? "On" : "Off"}`;
     if (state.audioEnabled) playQuack("happy");
   });
 
@@ -1031,6 +1510,7 @@ function wireUI() {
   });
 
   $("#btn-quick-reset").addEventListener("click", async () => {
+    clearTrail();
     await apiJson("/api/reset", { method: "POST", body: JSON.stringify({ spawn_mode: "standing" }) });
     showToast("Reset to standing pose");
   });

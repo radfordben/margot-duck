@@ -83,9 +83,16 @@
           </div>
         </div>
         <div class="topbar-actions">
-          <button class="btn btn-sm" id="btn-audio-toggle" title="Toggle synthesized duck quacks">Quack Audio: On</button>
+          <select id="sel-sim-speed" style="width:auto;padding:5px 8px;font-size:11.5px;font-family:var(--font-mono);" title="MuJoCo simulation speed">
+            <option value="0.25">0.25x</option>
+            <option value="0.5">0.5x</option>
+            <option value="1.0" selected>1.0x</option>
+            <option value="2.0">2.0x</option>
+          </select>
           <button class="btn btn-sm" id="btn-pause-sim">Pause</button>
-          <button class="btn btn-sm btn-primary" id="btn-quick-reset">Reset Stand</button>
+          <button class="btn btn-sm" id="btn-step-sim" title="Advance exactly 1 MuJoCo control step (+20 ms)">Step +20ms</button>
+          <button class="btn btn-sm" id="btn-audio-toggle" title="Toggle synthesized duck quacks">Quack: On</button>
+          <button class="btn btn-sm btn-primary" id="btn-quick-reset">Reset</button>
         </div>
       </header>
 
@@ -97,22 +104,33 @@
               <canvas id="viewport-canvas"></canvas>
 
               <div class="viewport-hud-top">
-                <div class="hud-group">
+                <div class="hud-group" style="max-width:72%;">
                   <button class="hud-btn active" data-cam="orbit">Orbit</button>
                   <button class="hud-btn" data-cam="follow">Follow</button>
                   <button class="hud-btn" data-cam="front">Front</button>
                   <button class="hud-btn" data-cam="side">Side</button>
-                  <button class="hud-btn" id="btn-waypoint-mode" title="Click floor to command Companion follow waypoint">Click-to-Follow: Off</button>
-                  <button class="hud-btn" id="btn-record-canvas">Record WebM</button>
+                  <button class="hud-btn" data-cam="top">Top</button>
+                  <button class="hud-btn active" data-vis="contacts" title="MuJoCo contact points and ground reaction force arrows">GRF</button>
+                  <button class="hud-btn active" data-vis="com" title="Center of mass sphere and support polygon">CoM</button>
+                  <button class="hud-btn" data-vis="axes" title="Actuated joint rotation axes">Axes</button>
+                  <button class="hud-btn" data-vis="collisions" title="MuJoCo collision primitive hulls">Collisions</button>
+                  <button class="hud-btn" data-vis="xray" title="Transparent visual shell (mjVIS_TRANSPARENT)">X-Ray</button>
+                  <button class="hud-btn" data-vis="wireframe" title="Wireframe mesh rendering (mjRND_WIREFRAME)">Wire</button>
+                  <button class="hud-btn" data-vis="tof" title="3D VL53L5CX 8x8 ToF depth ray cone">ToF 3D</button>
+                  <button class="hud-btn active" data-vis="trail" title="Trunk path trajectory trail">Trail</button>
+                  <button class="hud-btn" id="btn-waypoint-mode" title="Click floor to command Companion follow waypoint">Follow Click: Off</button>
                 </div>
                 <div class="hud-group">
-                  <div class="hud-pill" id="hud-mode-pill">s0_119d_student</div>
+                  <button class="hud-btn" id="btn-mujoco-snap" title="Render pixel-exact native MuJoCo MjvOption inspector frame">MuJoCo Snap</button>
+                  <button class="hud-btn" id="btn-render-mp4" title="Render annotated MuJoCo MP4 + 3x3 contact sheet">Render MP4</button>
+                  <button class="hud-btn" id="btn-record-canvas">Rec WebM</button>
+                  <div class="hud-pill" id="hud-grf-pill">GRF 0.0 N</div>
                   <div class="hud-pill" id="hud-feet-pill">L● R●</div>
                 </div>
               </div>
 
               <div class="viewport-hud-bottom">
-                <span>Drag to orbit · Scroll to zoom · WASD to walk · Space to stop</span>
+                <span>Drag orbit · Scroll zoom · WASD walk · Space stop · <span id="hud-mode-pill" style="color:var(--accent-hover);">s0_119d_student</span></span>
                 <span id="hud-pos-label" style="font-family:var(--font-mono);">xy (0.00, 0.00) · z 0.145 m</span>
               </div>
             </div>
@@ -133,7 +151,8 @@
           <aside class="sim-dock">
             <div class="dock-tabs">
               <button class="dock-tab active" data-dock="controls">Controls</button>
-              <button class="dock-tab" data-dock="emotions">S0 Emotions</button>
+              <button class="dock-tab" data-dock="mujoco">MuJoCo Vis</button>
+              <button class="dock-tab" data-dock="emotions">S0 21</button>
               <button class="dock-tab" data-dock="sensors">Sensors</button>
             </div>
 
@@ -199,7 +218,68 @@
                 </div>
               </div>
 
-              <!-- Dock Pane 2: S0 21-Emotion Deck -->
+              <!-- Dock Pane 2: MuJoCo Physics Visualization -->
+              <div class="dock-pane" id="dock-mujoco">
+                <div class="section-block">
+                  <div class="section-title">
+                    <span>Live 60 FPS Physics Overlays</span>
+                    <button class="btn btn-xs" id="btn-clear-trail">Clear Trail</button>
+                  </div>
+                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                    <span>Contact Points &amp; GRF Force Arrows</span>
+                    <input type="checkbox" data-vis-chk="contacts" checked />
+                  </label>
+                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                    <span>Center of Mass &amp; Support Polygon</span>
+                    <input type="checkbox" data-vis-chk="com" checked />
+                  </label>
+                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                    <span>14 Joint Rotation Axes</span>
+                    <input type="checkbox" data-vis-chk="axes" />
+                  </label>
+                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                    <span>MuJoCo Collision Hulls</span>
+                    <input type="checkbox" data-vis-chk="collisions" />
+                  </label>
+                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                    <span>X-Ray Transparent Shell</span>
+                    <input type="checkbox" data-vis-chk="xray" />
+                  </label>
+                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                    <span>Wireframe Meshes</span>
+                    <input type="checkbox" data-vis-chk="wireframe" />
+                  </label>
+                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                    <span>VL53L5CX 3D ToF Ray Cone</span>
+                    <input type="checkbox" data-vis-chk="tof" />
+                  </label>
+                  <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
+                    <span>Trunk Path Trajectory Trail</span>
+                    <input type="checkbox" data-vis-chk="trail" checked />
+                  </label>
+                </div>
+
+                <div class="section-block">
+                  <div class="section-title"><span>Live MuJoCo Contact &amp; CoM Readout</span></div>
+                  <div class="meta-grid">
+                    <div class="meta-cell"><span>Total GRF</span><strong id="mj-grf-val">0.00 N</strong></div>
+                    <div class="meta-cell"><span>Active Contacts</span><strong id="mj-ncon-val">0</strong></div>
+                    <div class="meta-cell"><span>CoM (x, y)</span><strong id="mj-com-xy">0.00, 0.00</strong></div>
+                    <div class="meta-cell"><span>CoM Height z</span><strong id="mj-com-z">0.145 m</strong></div>
+                  </div>
+                </div>
+
+                <div class="section-block">
+                  <div class="section-title"><span>Native MuJoCo MjvOption Renderer</span></div>
+                  <div style="font-size:11.5px;color:var(--text-muted);">Render pixel-identical frames straight from <code>mujoco.Renderer</code> with Inertia Ellipsoids, Convex Hulls, and Contact Force vectors.</div>
+                  <div class="btn-grid">
+                    <button class="btn btn-primary btn-sm" id="btn-dock-mujoco-snap">Open Native Inspector</button>
+                    <button class="btn btn-sm" id="btn-dock-render-mp4">Render 4s MP4 + Sheet</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Dock Pane 3: S0 21-Emotion Deck -->
               <div class="dock-pane" id="dock-emotions">
                 <div class="section-block">
                   <div class="section-title">

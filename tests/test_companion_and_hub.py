@@ -194,3 +194,26 @@ def test_hub_live_companion_integration_with_sim() -> None:
     r_pause = client.post("/api/sim/pause", json={"paused": True})
     assert r_pause.status_code == 200
     assert r_pause.json()["paused"] is True
+
+    r_speed = client.post("/api/sim/speed", json={"speed": 0.5})
+    assert r_speed.status_code == 200
+    assert r_speed.json()["speed"] == pytest.approx(0.5)
+
+    r_step = client.post("/api/sim/step")
+    assert r_step.status_code == 200
+
+    r_cols = client.get("/api/scene/collisions")
+    assert r_cols.status_code == 200
+    assert len(r_cols.json()) > 0
+
+    with client.websocket_connect("/ws/sim") as ws:
+        frame = ws.receive_json()
+        mv = frame["mujoco_vis"]
+        assert "contacts" in mv and "com" in mv and "joint_axes" in mv
+        assert len(mv["com"]) == 3
+        assert len(mv["joint_axes"]) == 14
+
+    r_snap = client.get("/api/sim/mujoco_frame.jpg?width=320&height=200&contacts=true&forces=true&com=true")
+    assert r_snap.status_code == 200
+    assert r_snap.headers["content-type"] == "image/jpeg"
+    assert len(r_snap.content) > 2000

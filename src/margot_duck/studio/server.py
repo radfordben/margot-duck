@@ -13,6 +13,7 @@ Provides:
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import math
 import threading
@@ -25,7 +26,8 @@ from typing import Any, Literal
 import mujoco
 import numpy as np
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from PIL import Image
 from pydantic import BaseModel
 
 from margot_duck.companion import CompanionAgent, PerceptionFrame
@@ -38,6 +40,7 @@ from margot_duck.contract import (
     get_robot_assets_dir,
 )
 from margot_duck.deployment.evaluator import evaluate_policy
+from margot_duck.deployment.renderer import _configure_headless_gl, render_policy_rollout
 from margot_duck.envs.skill_env import MicroDuckSkillEnv
 from margot_duck.hardware.robotd_client import deploy_policy_ssh
 from margot_duck.physics.bam import XL330_MAX_TORQUE, BamActuatorConfig
@@ -92,6 +95,17 @@ class EmotionPayload(BaseModel):
 
 class PausePayload(BaseModel):
     paused: bool
+
+
+class SimSpeedPayload(BaseModel):
+    speed: float = 1.0
+
+
+class RenderClipPayload(BaseModel):
+    duration_s: float = 4.0
+    spawn_mode: SpawnMode = "standing"
+    vx: float = 0.0
+    vyaw: float = 0.0
 
 
 class CompanionChatPayload(BaseModel):
@@ -187,6 +201,9 @@ class _StudioSimEngine:
         self.backlash = backlash
         self.vin = 7.4
         self.paused = False
+        self.sim_speed: float = 1.0
+        self._single_step_pending: bool = False
+        self._mj_renderer: mujoco.Renderer | None = None
         self.policy_path: Path | None = None
         self._runner: S0PolicyRunner | None = None
         self._s0_player: S0ReferencePlayer | None = None
@@ -200,6 +217,7 @@ class _StudioSimEngine:
                 self._s0_player = None
 
         self.env = self._build_env(backlash=backlash, vin=self.vin)
+        self._cache_site_and_joint_ids()
         self.tof = VL53L5CXSensor(self.env.model, cfg=ToFConfig(noise_std_m=0.0, edge_dropout_prob=0.0))
         self._obs, _ = self.env.reset(seed=42, options={"spawn_mode": "standing"})
         self._last_info: dict[str, Any] = {}
@@ -222,6 +240,13 @@ class _StudioSimEngine:
                     break
         if candidate is not None and candidate.exists():
             self.load_policy(candidate)
+
+    def _cache_site_and_joint_ids(self) -> None:
+        m = self.env.model
+        self._left_foot_sid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "left_foot")
+        self._right_foot_sid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "right_foot")
+        self._tof_sid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "tof")
+        self._actuated_jids = [int(m.actuator_trnid[i, 0]) for i in range(min(14, m.nu))]
 
     def _build_env(self, *, backlash: bool, vin: float) -> MicroDuckSkillEnv:
         env = MicroDuckSkillEnv(
@@ -279,6 +304,16 @@ class _StudioSimEngine:
             self.paused = bool(paused)
             return self.paused
 
+    def set_speed(self, speed: float) -> float:
+        with self._lock:
+            self.sim_speed = float(np.clip(speed, 0.1, 2.0))
+            return self.sim_speed
+
+    def request_single_step(self) -> None:
+        with self._lock:
+            self.paused = True
+            self._single_step_pending = True
+
     def push(self, dvx: float, dvy: float) -> None:
         with self._lock:
             self.env.apply_external_push(dvx, dvy)
@@ -293,8 +328,12 @@ class _StudioSimEngine:
             if req.vin is not None:
                 self.vin = req.vin
             if rebuild:
+                if self._mj_renderer is not None:
+                    self._mj_renderer.close()
+                    self._mj_renderer = None
                 self.env.close()
                 self.env = self._build_env(backlash=self.backlash, vin=self.vin)
+                self._cache_site_and_joint_ids()
                 self.tof = VL53L5CXSensor(
                     self.env.model, cfg=ToFConfig(noise_std_m=0.0, edge_dropout_prob=0.0)
                 )
@@ -310,10 +349,76 @@ class _StudioSimEngine:
         with self._lock:
             return self._last_perception
 
+    def _extract_mujoco_vis(self, tau: list[float]) -> dict[str, Any]:
+        """Extract live MuJoCo physics primitives: contact GRF vectors, CoM, support soles, joint axes, ToF pose."""
+        m = self.env.model
+        d = self.env.data
+
+        contacts: list[dict[str, Any]] = []
+        total_grf_n = 0.0
+        cf = np.zeros(6, dtype=np.float64)
+        for ci in range(int(d.ncon)):
+            c = d.contact[ci]
+            mujoco.mj_contactForce(m, d, ci, cf)
+            # Contact frame rows are [normal; tangent1; tangent2] in world coordinates
+            frame_mat = np.asarray(c.frame, dtype=np.float64).reshape(3, 3)
+            f_world = frame_mat.T @ cf[:3]
+            normal_n = float(cf[0])
+            if normal_n < 0.05 and float(np.linalg.norm(f_world)) < 0.05:
+                continue
+            total_grf_n += max(0.0, float(f_world[2]))
+            contacts.append(
+                {
+                    "pos": np.round(c.pos, 4).tolist(),
+                    "force": np.round(f_world, 3).tolist(),
+                    "normal_n": round(normal_n, 2),
+                }
+            )
+
+        com = np.round(d.subtree_com[1], 4).tolist() if m.nbody > 1 else [0.0, 0.0, 0.14]
+        foot_soles = {
+            "left": np.round(d.site_xpos[self._left_foot_sid], 4).tolist() if self._left_foot_sid >= 0 else None,
+            "right": np.round(d.site_xpos[self._right_foot_sid], 4).tolist() if self._right_foot_sid >= 0 else None,
+        }
+
+        joint_axes: list[dict[str, Any]] = []
+        for idx, jid in enumerate(self._actuated_jids):
+            if jid < 0 or jid >= m.njnt:
+                continue
+            joint_axes.append(
+                {
+                    "name": JOINT_NAMES[idx],
+                    "anchor": np.round(d.xanchor[jid], 4).tolist(),
+                    "axis": np.round(d.xaxis[jid], 4).tolist(),
+                    "torque_ratio": round(min(1.0, abs(tau[idx]) / max(XL330_MAX_TORQUE, 1e-6)), 3),
+                }
+            )
+
+        tof_site = None
+        if self._tof_sid >= 0:
+            tof_site = {
+                "pos": np.round(d.site_xpos[self._tof_sid], 4).tolist(),
+                "xmat": np.round(d.site_xmat[self._tof_sid], 4).tolist(),
+            }
+
+        return {
+            "contacts": contacts[:24],
+            "ncon": int(d.ncon),
+            "total_grf_n": round(total_grf_n, 2),
+            "com": com,
+            "foot_soles": foot_soles,
+            "joint_axes": joint_axes,
+            "tof_site": tof_site,
+        }
+
     def step_once(self) -> dict[str, Any]:
         with self._lock:
             s0_frame = None
-            if not self.paused:
+            should_step = (not self.paused) or self._single_step_pending
+            if self._single_step_pending:
+                self._single_step_pending = False
+
+            if should_step:
                 use_s0 = self._s0_player is not None and (
                     self._s0_active or (self._runner is not None and self._runner.is_s0_student)
                 )
@@ -382,10 +487,12 @@ class _StudioSimEngine:
                 target_xy=self.companion.target_xy,
             )
             self._last_perception = perception
+            mj_vis = self._extract_mujoco_vis(tau)
 
             frame: dict[str, Any] = {
                 "sim_time": round(sim_t, 3),
                 "paused": self.paused,
+                "sim_speed": self.sim_speed,
                 "policy": self.policy_path.name if self.policy_path else "hold_stand2",
                 "policy_path": str(self.policy_path) if self.policy_path else "",
                 "policy_bundle": self.policy_path.parent.name if self.policy_path else "default",
@@ -424,11 +531,12 @@ class _StudioSimEngine:
                     for i in range(14)
                 ],
                 "tof": np.round(self._last_tof, 2).tolist(),
+                "mujoco_vis": mj_vis,
                 "bodies": bodies,
             }
 
         # Tick CompanionAgent OUTSIDE self._lock so dispatcher commands never deadlock
-        if not frame["paused"]:
+        if should_step:
             self.companion.tick(perception)
         comp_st = self.companion.state_dict()
         frame["companion"] = {
@@ -466,6 +574,99 @@ class _StudioSimEngine:
                     }
                 )
             return entries
+
+    def describe_collision_geoms(self) -> list[dict[str, Any]]:
+        """Return all MuJoCo collision primitive geoms on the robot for live Collision Hull overlays."""
+        type_names = {
+            int(mujoco.mjtGeom.mjGEOM_SPHERE): "sphere",
+            int(mujoco.mjtGeom.mjGEOM_CAPSULE): "capsule",
+            int(mujoco.mjtGeom.mjGEOM_ELLIPSOID): "ellipsoid",
+            int(mujoco.mjtGeom.mjGEOM_CYLINDER): "cylinder",
+            int(mujoco.mjtGeom.mjGEOM_BOX): "box",
+            int(mujoco.mjtGeom.mjGEOM_MESH): "mesh",
+        }
+        with self._lock:
+            m = self.env.model
+            out: list[dict[str, Any]] = []
+            for gid in range(m.ngeom):
+                bid = int(m.geom_bodyid[gid])
+                if bid == 0:
+                    continue  # skip floor plane
+                if m.geom_contype[gid] == 0 and m.geom_conaffinity[gid] == 0:
+                    continue
+                gtype = type_names.get(int(m.geom_type[gid]))
+                if gtype is None:
+                    continue
+                bname = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, bid) or f"body_{bid}"
+                mesh_name = None
+                if gtype == "mesh" and int(m.geom_dataid[gid]) >= 0:
+                    mesh_name = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, int(m.geom_dataid[gid]))
+                out.append(
+                    {
+                        "body": bname,
+                        "type": gtype,
+                        "size": np.round(m.geom_size[gid], 5).tolist(),
+                        "pos": np.round(m.geom_pos[gid], 5).tolist(),
+                        "quat": np.round(m.geom_quat[gid], 5).tolist(),
+                        "mesh": mesh_name,
+                    }
+                )
+            return out
+
+    def render_mujoco_jpeg(
+        self,
+        *,
+        width: int = 640,
+        height: int = 400,
+        contacts: bool = True,
+        forces: bool = True,
+        com: bool = True,
+        joints: bool = False,
+        inertia: bool = False,
+        convexhull: bool = False,
+        transparent: bool = False,
+        wireframe: bool = False,
+        collisions: bool = False,
+        azimuth: float = 135.0,
+        elevation: float = -18.0,
+        distance: float = 0.68,
+    ) -> bytes:
+        """Render a native MuJoCo MjvOption snapshot with exact contact forces, CoM, inertia & hulls."""
+        with self._lock:
+            _configure_headless_gl()
+            w = int(np.clip(width, 240, 640))
+            h = int(np.clip(height, 180, 480))
+            if self._mj_renderer is None or self._mj_renderer._width != w or self._mj_renderer._height != h:
+                if self._mj_renderer is not None:
+                    self._mj_renderer.close()
+                self.env.model.vis.global_.offwidth = max(int(self.env.model.vis.global_.offwidth), w)
+                self.env.model.vis.global_.offheight = max(int(self.env.model.vis.global_.offheight), h)
+                self._mj_renderer = mujoco.Renderer(self.env.model, height=h, width=w)
+
+            opt = mujoco.MjvOption()
+            opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = bool(contacts)
+            opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE] = bool(forces)
+            opt.flags[mujoco.mjtVisFlag.mjVIS_COM] = bool(com)
+            opt.flags[mujoco.mjtVisFlag.mjVIS_JOINT] = bool(joints)
+            opt.flags[mujoco.mjtVisFlag.mjVIS_INERTIA] = bool(inertia)
+            opt.flags[mujoco.mjtVisFlag.mjVIS_CONVEXHULL] = bool(convexhull)
+            opt.flags[mujoco.mjtVisFlag.mjVIS_TRANSPARENT] = bool(transparent)
+            opt.geomgroup[3] = 1 if collisions else 0
+
+            cam = mujoco.MjvCamera()
+            cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+            cam.trackbodyid = 1
+            cam.azimuth = float(azimuth)
+            cam.elevation = float(elevation)
+            cam.distance = float(np.clip(distance, 0.25, 2.5))
+
+            self._mj_renderer.scene.flags[mujoco.mjtRndFlag.mjRND_WIREFRAME] = bool(wireframe)
+            self._mj_renderer.update_scene(self.env.data, camera=cam, scene_option=opt)
+            rgb = self._mj_renderer.render()
+
+        buf = io.BytesIO()
+        Image.fromarray(rgb).save(buf, format="JPEG", quality=86)
+        return buf.getvalue()
 
 
 def _discover_policies() -> list[dict[str, str]]:
@@ -620,9 +821,116 @@ def create_app(initial_policy: Path | None = None, backlash: bool = False) -> Fa
     def api_sim_pause(req: PausePayload) -> dict[str, bool]:
         return {"paused": get_engine().set_paused(req.paused)}
 
+    @app.post("/api/sim/step")
+    def api_sim_step() -> dict[str, str]:
+        get_engine().request_single_step()
+        return {"status": "stepped"}
+
+    @app.post("/api/sim/speed")
+    def api_sim_speed(req: SimSpeedPayload) -> dict[str, float]:
+        return {"speed": get_engine().set_speed(req.speed)}
+
     @app.get("/api/scene/meshes")
     def api_scene_meshes() -> list[dict[str, Any]]:
         return get_engine().describe_scene_meshes()
+
+    @app.get("/api/scene/collisions")
+    def api_scene_collisions() -> list[dict[str, Any]]:
+        return get_engine().describe_collision_geoms()
+
+    @app.get("/api/sim/mujoco_frame.jpg")
+    def api_mujoco_frame(
+        width: int = 640,
+        height: int = 400,
+        contacts: bool = True,
+        forces: bool = True,
+        com: bool = True,
+        joints: bool = False,
+        inertia: bool = False,
+        convexhull: bool = False,
+        transparent: bool = False,
+        wireframe: bool = False,
+        collisions: bool = False,
+        azimuth: float = 135.0,
+        elevation: float = -18.0,
+        distance: float = 0.68,
+    ) -> Response:
+        jpeg = get_engine().render_mujoco_jpeg(
+            width=width,
+            height=height,
+            contacts=contacts,
+            forces=forces,
+            com=com,
+            joints=joints,
+            inertia=inertia,
+            convexhull=convexhull,
+            transparent=transparent,
+            wireframe=wireframe,
+            collisions=collisions,
+            azimuth=azimuth,
+            elevation=elevation,
+            distance=distance,
+        )
+        return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    render_jobs: dict[str, dict[str, Any]] = {}
+
+    @app.post("/api/sim/render_clip")
+    def api_render_clip(req: RenderClipPayload) -> dict[str, str]:
+        eng = get_engine()
+        if eng.policy_path is None or not eng.policy_path.exists():
+            raise HTTPException(status_code=400, detail="No ONNX policy currently loaded")
+        pol = eng.policy_path
+        backlash_flag = eng.backlash
+        job_id = uuid.uuid4().hex[:10]
+        out_name = f"hub-clip-{job_id}"
+        out_dir = REPO_ROOT / "renders" / out_name
+        with eval_lock:
+            render_jobs[job_id] = {
+                "job_id": job_id,
+                "status": "running",
+                "render_dir": out_name,
+                "video_url": None,
+                "sheet_url": None,
+                "error": None,
+            }
+
+        def _worker() -> None:
+            try:
+                if eng._runner is not None and eng._runner.is_s0_student and S0_REFS_PATH.exists():
+                    from margot_duck.s0 import load_reference_library, render_s0_tour
+
+                    lib = load_reference_library(S0_REFS_PATH)
+                    vid, sheet = render_s0_tour(pol, lib, out_dir, backlash=backlash_flag)
+                else:
+                    res = render_policy_rollout(
+                        pol,
+                        out_dir,
+                        duration_s=float(np.clip(req.duration_s, 1.5, 8.0)),
+                        spawn_mode=req.spawn_mode,
+                        twist=(req.vx, 0.0, req.vyaw),
+                        backlash=backlash_flag,
+                    )
+                    vid, sheet = res.video_path, res.contact_sheet_path
+                with eval_lock:
+                    render_jobs[job_id]["status"] = "completed"
+                    render_jobs[job_id]["video_url"] = f"/api/media/render/{out_name}/{vid.name}"
+                    render_jobs[job_id]["sheet_url"] = f"/api/media/render/{out_name}/{sheet.name}"
+            except Exception as exc:
+                with eval_lock:
+                    render_jobs[job_id]["status"] = "failed"
+                    render_jobs[job_id]["error"] = str(exc)
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"job_id": job_id, "status": "running"}
+
+    @app.get("/api/sim/render_jobs/{job_id}")
+    def api_render_job(job_id: str) -> dict[str, Any]:
+        with eval_lock:
+            job = render_jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail=f"Unknown render job: {job_id}")
+            return dict(job)
 
     @app.get("/api/assets/{mesh_name}")
     def api_asset(mesh_name: str) -> FileResponse:
@@ -800,7 +1108,8 @@ def create_app(initial_policy: Path | None = None, backlash: bool = False) -> Fa
                 frame = eng.step_once()
                 await ws.send_json(frame)
                 dt = time.perf_counter() - t0
-                await asyncio.sleep(max(0.005, 0.02 - dt))
+                target_dt = 0.02 / max(0.1, eng.sim_speed)
+                await asyncio.sleep(max(0.005, target_dt - dt))
         except WebSocketDisconnect:
             return
 

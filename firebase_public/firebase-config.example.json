@@ -1,0 +1,8 @@
+{
+  "apiKey": "YOUR_FIREBASE_WEB_API_KEY",
+  "authDomain": "margot-duck-hub.firebaseapp.com",
+  "projectId": "margot-duck-hub",
+  "storageBucket": "margot-duck-hub.firebasestorage.app",
+  "messagingSenderId": "000000000000",
+  "appId": "1:000000000000:web:0000000000000000000000"
+}

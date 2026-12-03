@@ -1,0 +1,158 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users
+// Document ID: {userId} (matches request.auth.uid)
+// Fields:
+//   - uid: string (required, immutable, matches userId) - Firebase Auth UID
+//   - displayName: string (optional, 1..80 chars) - Owner display name
+//   - hfUser: string (optional, 1..64 chars) - Hugging Face username for publish cmds
+//   - defaultHost: string (optional, 1..128 chars) - Default MicroDuck SSH host
+//   - updatedAt: timestamp (required) - Last profile update timestamp
+//
+// Collection: users/{userId}/skillNotes
+// Document ID: {skillId} (matches bundle slug, e.g. "hop-colab", "bow-colab")
+// Fields:
+//   - uid: string (required, immutable, matches userId) - Owner UID
+//   - skillId: string (required, immutable, 1..64 chars) - Skill bundle identifier
+//   - favorite: bool (required) - Pinned to top of owner's skill deck
+//   - hardwareStatus: string (required, enum: "untested"|"rehearsed"|"deployed"|"blocked")
+//   - note: string (required, 0..1000 chars) - Owner tuning/hardware observation note
+//   - updatedAt: timestamp (required) - Last modification timestamp
+//
+// Collection: users/{userId}/deployLogs
+// Document ID: {logId} (auto-generated ID)
+// Fields:
+//   - uid: string (required, immutable, matches userId) - Owner UID
+//   - skillId: string (required, 1..64 chars) - Deployed bundle identifier
+//   - host: string (required, 1..128 chars) - Target robot hostname
+//   - slot: string (required, enum: "walk"|"stand"|"sitstand"|"roulade"|"ground_pick"|"kick"|"s0")
+//   - verdict: string (required, enum: "PASS"|"WARN"|"FAIL"|"DRY_RUN")
+//   - summary: string (optional, 0..500 chars) - Rehearsal or deployment summary
+//   - createdAt: timestamp (required, immutable) - Log creation timestamp
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged(userId) {
+      return request.resource.data.uid == userId
+        && request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string
+        && request.resource.data[field].size() >= minLen
+        && request.resource.data[field].size() <= maxLen;
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data)
+        || (request.resource.data[field] is string
+            && request.resource.data[field].size() >= minLen
+            && request.resource.data[field].size() <= maxLen);
+    }
+
+    // ===============================================================
+    // Domain Validators (enforced on BOTH create and update)
+    // ===============================================================
+
+    function isValidUserProfile(userId) {
+      return hasRequiredFields(['uid', 'updatedAt'])
+        && hasOnlyAllowedFields(['uid', 'displayName', 'hfUser', 'defaultHost', 'updatedAt'])
+        && uidUnchanged(userId)
+        && isValidOptionalString('displayName', 1, 80)
+        && isValidOptionalString('hfUser', 1, 64)
+        && isValidOptionalString('defaultHost', 1, 128)
+        && request.resource.data.updatedAt is timestamp;
+    }
+
+    function isValidSkillNote(userId, skillId) {
+      return hasRequiredFields(['uid', 'skillId', 'favorite', 'hardwareStatus', 'note', 'updatedAt'])
+        && hasOnlyAllowedFields(['uid', 'skillId', 'favorite', 'hardwareStatus', 'note', 'updatedAt'])
+        && uidUnchanged(userId)
+        && request.resource.data.skillId == skillId
+        && validStringLength('skillId', 1, 64)
+        && request.resource.data.favorite is bool
+        && request.resource.data.hardwareStatus in ['untested', 'rehearsed', 'deployed', 'blocked']
+        && validStringLength('note', 0, 1000)
+        && request.resource.data.updatedAt is timestamp;
+    }
+
+    function isValidDeployLog(userId) {
+      return hasRequiredFields(['uid', 'skillId', 'host', 'slot', 'verdict', 'createdAt'])
+        && hasOnlyAllowedFields(['uid', 'skillId', 'host', 'slot', 'verdict', 'summary', 'createdAt'])
+        && uidUnchanged(userId)
+        && validStringLength('skillId', 1, 64)
+        && validStringLength('host', 1, 128)
+        && request.resource.data.slot in ['walk', 'stand', 'sitstand', 'roulade', 'ground_pick', 'kick', 's0']
+        && request.resource.data.verdict in ['PASS', 'WARN', 'FAIL', 'DRY_RUN']
+        && isValidOptionalString('summary', 0, 500)
+        && request.resource.data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules (Authenticated owner-only; no public reads)
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserProfile(userId);
+      allow update: if isOwner(userId) && uidNotModified() && isValidUserProfile(userId);
+      allow delete: if isOwner(userId);
+
+      match /skillNotes/{skillId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidSkillNote(userId, skillId);
+        allow update: if isOwner(userId)
+          && uidNotModified()
+          && request.resource.data.skillId == resource.data.skillId
+          && isValidSkillNote(userId, skillId);
+        allow delete: if isOwner(userId);
+      }
+
+      match /deployLogs/{logId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidDeployLog(userId);
+        allow update: if isOwner(userId)
+          && uidNotModified()
+          && request.resource.data.createdAt == resource.data.createdAt
+          && isValidDeployLog(userId);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,108 @@
+{
+  "generated_at": "2026-12-03T05:04:50.824290+00:00",
+  "passing_bundles": 10,
+  "total_bundles": 11,
+  "socket_passed": true,
+  "socket_checks": 12,
+  "bundles": [
+    {
+      "name": "bow-colab",
+      "verdict": "PASS",
+      "contract": "61D->14D",
+      "hardware_ready": true,
+      "hf_publish_cmd": "uv run margot publish policies/custom/bow-colab/policy.onnx --name bow-colab --kind episodic --duration 4.5 --preview /home/antigravity/radfordben/margot-duck/policies/custom/bow-colab/media/preview.mp4 --description \"Colab T4 warm-started polite forward bow (BAM M6 + +-1 deg backlash, 110 iters / 5.4M steps; neck +0.57 rad, head +0.48 rad, 0.09 Nm hold, 9/9 BAM M6 PASS).\" --repo radfordben/microduck-bow-colab --push --public",
+      "deploy_cmd": "uv run margot deploy policies/custom/bow-colab/policy.onnx --host microduck.local --slot walk",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset walk'"
+    },
+    {
+      "name": "ground-pick-colab",
+      "verdict": "PASS",
+      "contract": "61D->14D",
+      "hardware_ready": true,
+      "hf_publish_cmd": "uv run margot publish policies/custom/ground-pick-colab/policy.onnx --name ground-pick-colab --kind episodic --duration 4.0 --preview /home/antigravity/radfordben/margot-duck/policies/custom/ground-pick-colab/media/preview.mp4 --description \"Colab T4 GPU-trained MicroDuck ground pick (beak scoop) policy (Mjlab-GroundPick-Rough-Backlash-MicroDuck, 2250 iters / 110.6M steps).\" --repo radfordben/microduck-ground-pick-colab --push --public",
+      "deploy_cmd": "uv run margot deploy policies/custom/ground-pick-colab/policy.onnx --host microduck.local --slot ground_pick",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset ground_pick'"
+    },
+    {
+      "name": "hop-colab",
+      "verdict": "PASS",
+      "contract": "61D->14D",
+      "hardware_ready": true,
+      "hf_publish_cmd": "uv run margot publish policies/custom/hop-colab/policy.onnx --name hop-colab --kind episodic --duration 5.0 --preview /home/antigravity/radfordben/margot-duck/policies/custom/hop-colab/media/preview.mp4 --description \"Colab T4 warm-started upright two-foot hop (BAM M6 + +-1 deg backlash, 140 iters / 6.88M steps; 24 hops to 26.3 mm clearance in 5s, upright neck, peak |az| 75.0 m/s^2, BAM M6 PASS; note latency_0ms fell at 1.74s).\" --repo radfordben/microduck-hop-colab --push --public",
+      "deploy_cmd": "uv run margot deploy policies/custom/hop-colab/policy.onnx --host microduck.local --slot walk",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset walk'"
+    },
+    {
+      "name": "kick-right-colab",
+      "verdict": "PASS",
+      "contract": "61D->14D",
+      "hardware_ready": true,
+      "hf_publish_cmd": "uv run margot publish policies/custom/kick-right-colab/policy.onnx --name kick-right-colab --kind episodic --duration 2.5 --preview /home/antigravity/radfordben/margot-duck/policies/custom/kick-right-colab/media/preview.mp4 --description \"Colab T4 GPU-trained MicroDuck right-foot ball kick policy (Mjlab-BallKick-Flat-Backlash-MicroDuck, 2000 iters / 98.3M steps).\" --repo radfordben/microduck-kick-right-colab --push --public",
+      "deploy_cmd": "uv run margot deploy policies/custom/kick-right-colab/policy.onnx --host microduck.local --slot kick_right",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset kick_right'"
+    },
+    {
+      "name": "nod-dance-colab",
+      "verdict": "PASS",
+      "contract": "61D->14D",
+      "hardware_ready": true,
+      "hf_publish_cmd": "uv run margot publish policies/custom/nod-dance-colab/policy.onnx --name nod-dance-colab --kind episodic --duration 5.0 --preview /home/antigravity/radfordben/margot-duck/policies/custom/nod-dance-colab/media/preview.mp4 --description \"Colab T4 warm-started rhythmic head-bobbing duck dance (BAM M6 + +-1 deg backlash, 120 iters / 5.9M steps; 12 head-bob cycles in 5s, max tilt 7.2 deg, peak |az| 25.8 m/s^2, 9/9 BAM M6 PASS).\" --repo radfordben/microduck-nod-dance-colab --push --public",
+      "deploy_cmd": "uv run margot deploy policies/custom/nod-dance-colab/policy.onnx --host microduck.local --slot walk",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset walk'"
+    },
+    {
+      "name": "one-leg-colab",
+      "verdict": "PASS",
+      "contract": "61D->14D",
+      "hardware_ready": true,
+      "hf_publish_cmd": "uv run margot publish policies/custom/one-leg-colab/policy.onnx --name one-leg-colab --kind episodic --duration 5.0 --preview /home/antigravity/radfordben/margot-duck/policies/custom/one-leg-colab/media/preview.mp4 --description \"Colab T4 warm-started one-leg flamingo balance (BAM M6 + +-1 deg backlash, 140 iters / 6.88M steps; left foot planted 0.2 mm, right foot lifted 21.8 mm mean / 62.8 mm peak, 9/9 BAM M6 PASS).\" --repo radfordben/microduck-one-leg-colab --push --public",
+      "deploy_cmd": "uv run margot deploy policies/custom/one-leg-colab/policy.onnx --host microduck.local --slot walk",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset walk'"
+    },
+    {
+      "name": "roulade-colab",
+      "verdict": "FAIL",
+      "contract": "61D->14D",
+      "hardware_ready": false,
+      "hf_publish_cmd": "",
+      "deploy_cmd": "",
+      "rollback_cmd": ""
+    },
+    {
+      "name": "s0-colab",
+      "verdict": "PASS",
+      "contract": "119D->10D (S0)",
+      "hardware_ready": true,
+      "hf_publish_cmd": "",
+      "deploy_cmd": "scp policies/custom/s0-colab/s0_student.onnx data/s0_references.npz microduck@microduck.local:~/margot-s0/",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset walk'"
+    },
+    {
+      "name": "sit-stand-colab",
+      "verdict": "PASS",
+      "contract": "61D->14D",
+      "hardware_ready": true,
+      "hf_publish_cmd": "uv run margot publish policies/custom/sit-stand-colab/policy.onnx --name sit-stand-colab --kind perpetual --slot sitstand --preview /home/antigravity/radfordben/margot-duck/policies/custom/sit-stand-colab/media/preview.mp4 --description \"Colab L4 GPU-trained MicroDuck sit-and-stand policy (Mjlab-SitStand-Rough-Backlash-MicroDuck, 2750 iters / 135.2M steps).\" --repo radfordben/microduck-sit-stand-colab --push --public",
+      "deploy_cmd": "uv run margot deploy policies/custom/sit-stand-colab/policy.onnx --host microduck.local --slot sitstand",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset sitstand'"
+    },
+    {
+      "name": "sprint-colab",
+      "verdict": "PASS",
+      "contract": "61D->14D",
+      "hardware_ready": true,
+      "hf_publish_cmd": "uv run margot publish policies/custom/sprint-colab/policy.onnx --name sprint-colab --kind perpetual --slot walk --preview /home/antigravity/radfordben/margot-duck/policies/custom/sprint-colab/media/preview.mp4 --description \"Colab T4 warm-started high-speed sprint gait (BAM M6 + +-1 deg backlash, 110 iters / 5.4M steps; +0.474 m/s at cmd_vx=0.50 m/s, 9/9 BAM M6 PASS).\" --repo radfordben/microduck-sprint-colab --push --public",
+      "deploy_cmd": "uv run margot deploy policies/custom/sprint-colab/policy.onnx --host microduck.local --slot walk",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset walk'"
+    },
+    {
+      "name": "velstand-colab",
+      "verdict": "PASS",
+      "contract": "61D->14D",
+      "hardware_ready": true,
+      "hf_publish_cmd": "uv run margot publish policies/custom/velstand-colab/policy.onnx --name velstand-colab --kind perpetual --slot walk --preview /home/antigravity/radfordben/margot-duck/policies/custom/velstand-colab/media/preview.mp4 --description \"Colab L4 GPU-trained MicroDuck velstand policy (Mjlab-VelStand-Rough-Backlash-MicroDuck, 1000 iters / 49.15M steps, walk + quiet stand + yaw + fall recovery).\" --repo radfordben/microduck-velstand-colab --push --public",
+      "deploy_cmd": "uv run margot deploy policies/custom/velstand-colab/policy.onnx --host microduck.local --slot walk",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset walk'"
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "name": "nod-dance-colab",
+  "kind": "episodic",
+  "entry_pose": "standing",
+  "description": "Colab T4 warm-started rhythmic head-bobbing duck dance (BAM M6 + +-1 deg backlash, 120 iters / 5.9M steps; 12 head-bob cycles in 5s, max tilt 7.2 deg, peak |az| 25.8 m/s^2, 9/9 BAM M6 PASS).",
+  "command": {
+    "encoding": "constant",
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "velocity [vx, vy, vyaw] (zeros if unused)",
+    "head": "4D neck/head deltas in rad (zeros if unused)",
+    "body": "6D body pose deltas (zeros if unused)"
+  },
+  "duration_s": 5.0,
+  "chain": false,
+  "training": {
+    "exported": "2026-12-03T04:18:27Z",
+    "source_file": "policy.onnx"
+  },
+  "eval": {
+    "verdict": "PASS",
+    "survival_rate": 1.0,
+    "mean_vel_rmse": 0.2815,
+    "max_torque_nm": 0.6405,
+    "max_impact_az": 25.78,
+    "p95_inference_ms": 0.203
+  }
+}

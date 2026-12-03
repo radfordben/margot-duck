@@ -392,6 +392,28 @@
                   <button type="button" class="btn btn-sm" id="btn-target-ahead">Walk to (1.2, 0.0)</button>
                   <button type="button" class="btn btn-sm" id="btn-target-clear">Clear Waypoint</button>
                 </div>
+
+                <details class="section-block" style="margin-top:8px;padding-top:10px;border-top:1px solid var(--border);border-bottom:none;">
+                  <summary style="cursor:pointer;font-family:var(--font-display);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);">OpenAI-Compatible LLM Brain</summary>
+                  <form id="comp-llm-form" style="display:grid;gap:8px;margin-top:10px;">
+                    <div>
+                      <label class="kpi-label" for="llm-base-url">Base URL (OpenAI / OpenRouter / Ollama)</label>
+                      <input type="text" id="llm-base-url" value="https://api.openai.com/v1" autocomplete="url" />
+                    </div>
+                    <div>
+                      <label class="kpi-label" for="llm-model">Model</label>
+                      <input type="text" id="llm-model" value="gpt-4o-mini" autocomplete="off" />
+                    </div>
+                    <div>
+                      <label class="kpi-label" for="llm-api-key">API Key (leave blank for local Ollama)</label>
+                      <input type="password" id="llm-api-key" placeholder="sk-..." autocomplete="off" />
+                    </div>
+                    <div class="btn-grid">
+                      <button type="submit" class="btn btn-primary btn-sm">Connect LLM</button>
+                      <button type="button" class="btn btn-sm" id="btn-llm-disconnect">Use Offline Rules</button>
+                    </div>
+                  </form>
+                </details>
               </div>
 
               <div style="display:flex;flex-direction:column;gap:16px;">
@@ -403,14 +425,14 @@
 
                   <div class="prompt-chips" id="prompt-chips">
                     <button type="button" class="chip-btn" data-prompt="Be excited!">Be excited!</button>
-                    <button type="button" class="chip-btn" data-prompt="Do a somersault">Somersault</button>
-                    <button type="button" class="chip-btn" data-prompt="Kick the ball">Kick</button>
-                    <button type="button" class="chip-btn" data-prompt="Sit down">Sit down</button>
+                    <button type="button" class="chip-btn" data-prompt="Take a bow">Take a bow</button>
+                    <button type="button" class="chip-btn" data-prompt="Do a nod dance">Nod dance</button>
                     <button type="button" class="chip-btn" data-prompt="Balance on one leg">One leg</button>
                     <button type="button" class="chip-btn" data-prompt="Do a hop">Hop</button>
                     <button type="button" class="chip-btn" data-prompt="Sprint forward">Sprint</button>
+                    <button type="button" class="chip-btn" data-prompt="Kick the ball">Kick</button>
+                    <button type="button" class="chip-btn" data-prompt="Sit down">Sit down</button>
                     <button type="button" class="chip-btn" data-prompt="Good duck, have a treat">Good duck</button>
-                    <button type="button" class="chip-btn" data-prompt="Walk forward">Walk forward</button>
                     <button type="button" class="chip-btn" data-prompt="Stop">Stop</button>
                   </div>
 
@@ -600,6 +622,25 @@
                 <button type="button" class="btn btn-primary" id="btn-hw-dryrun">Validate &amp; Preview</button>
               </div>
               <pre class="code-block" role="region" aria-label="Hardware deploy dry-run output" tabindex="0"><code id="hw-dryrun-out">Click "Validate &amp; Preview" to verify an ONNX bundle and print exact scp + rollback commands.</code></pre>
+            </div>
+
+            <div class="panel-card">
+              <div class="panel-header">
+                <h3>Fleet Rehearsal &amp; Hugging Face Publish Readiness</h3>
+                <span style="font-size:11.5px;color:var(--text-dim);">Validates all custom bundles + rehearses robotd Unix socket RPC</span>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end;">
+                <div>
+                  <label class="kpi-label" for="hw-hf-user">Hugging Face Username</label>
+                  <input type="text" id="hw-hf-user" value="radfordben" autocomplete="username" />
+                </div>
+                <div>
+                  <label class="kpi-label" for="hw-rehearse-host">Target MicroDuck Host</label>
+                  <input type="text" id="hw-rehearse-host" value="microduck.local" />
+                </div>
+                <button type="button" class="btn btn-primary" id="btn-hw-rehearse">Run Fleet Rehearsal</button>
+              </div>
+              <pre class="code-block" role="region" aria-label="Fleet rehearsal and Hugging Face publish commands" tabindex="0"><code id="hw-rehearse-out">Click "Run Fleet Rehearsal" to verify all custom bundles, rehearse robotd RPC, and generate Hugging Face publish + hardware deploy commands.</code></pre>
             </div>
 
             <div class="panel-card">

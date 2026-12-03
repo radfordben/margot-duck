@@ -1,0 +1,28 @@
+{
+  "run_name": "colab-nod-dance-v1",
+  "skill": "nod_dance",
+  "task_id": "MargotWarp-nod_dance-Backlash-MicroDuck",
+  "num_envs": 2048,
+  "max_iterations": 120,
+  "total_steps": 5898240,
+  "use_symmetry": true,
+  "wall_seconds": 663.5,
+  "onnx_parity_err": 2.384185791015625e-07,
+  "final_metrics": {
+    "iteration": 119,
+    "step": 5898240,
+    "skill": "nod_dance",
+    "ep_rew_mean": 73.053,
+    "primary_metric": 11.4472,
+    "fall_rate": 0.00022,
+    "mean_tilt_deg": 4.9,
+    "mean_vx": -0.009,
+    "right_lift_mm": 0.84,
+    "policy_std": 0.3538,
+    "value_loss": 4.30406,
+    "surrogate_loss": 0.09283,
+    "steps_per_sec": 8891.0,
+    "wall_s": 663.4
+  },
+  "checkpoint": "model_119.pt"
+}

@@ -147,6 +147,18 @@ class DryDeployPayload(BaseModel):
     user: str = "microduck"
 
 
+class CompanionLlmPayload(BaseModel):
+    api_key: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    enabled: bool | None = None
+
+
+class HardwareRehearsePayload(BaseModel):
+    host: str = "microduck.local"
+    hf_user: str = "<hf-user>"
+
+
 class _StudioSimDispatcher:
     """Adapter connecting CompanionAgent cleanly to `_StudioSimEngine` without lock inversion."""
 
@@ -1085,10 +1097,26 @@ def create_app(initial_policy: Path | None = None, backlash: bool = False) -> Fa
         d = eng.companion.interact(req.kind, sim_time=eng.current_perception().sim_time)
         return {"directive": d.to_dict(), "state": eng.companion.state_dict()}
 
+    @app.post("/api/companion/llm")
+    def api_companion_llm(req: CompanionLlmPayload) -> dict[str, Any]:
+        return get_engine().companion.configure_llm(
+            api_key=req.api_key,
+            base_url=req.base_url,
+            model=req.model,
+            enabled=req.enabled,
+        )
+
     # --- Hardware & Deployment Readiness API ---
     @app.get("/api/hardware/status")
     def api_hardware_status() -> dict[str, Any]:
         return hardware_readiness_snapshot()
+
+    @app.post("/api/hardware/rehearse")
+    def api_hardware_rehearse(req: HardwareRehearsePayload) -> dict[str, Any]:
+        from margot_duck.hardware.rehearsal import rehearse_bundle_catalog
+
+        rep = rehearse_bundle_catalog(host=req.host, hf_user=req.hf_user)
+        return rep.to_dict()
 
     @app.post("/api/hardware/dry-deploy")
     def api_hardware_dry_deploy(req: DryDeployPayload) -> dict[str, Any]:

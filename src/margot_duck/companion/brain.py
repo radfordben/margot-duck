@@ -15,7 +15,7 @@ import math
 import os
 import re
 import urllib.request
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -154,6 +154,20 @@ TRICK_PATTERNS: list[tuple[tuple[str, ...], str, float, str, str]] = [
         5.0,
         "Switching to sprint gait.",
         "excited",
+    ),
+    (
+        ("take a bow", "polite bow", "bow", "curtsy"),
+        "bow-colab",
+        4.5,
+        "Taking a polite duck bow.",
+        "proud",
+    ),
+    (
+        ("nod dance", "head bob", "boogie", "groove", "vibe", "jam", "dance"),
+        "nod-dance-colab",
+        5.0,
+        "Grooving into a head-bobbing duck dance.",
+        "playful",
     ),
 ]
 
@@ -471,10 +485,48 @@ class LLMDirector:
         ).rstrip("/")
         self.model = model if model is not None else os.environ.get("MARGOT_LLM_MODEL", "gpt-4o-mini")
         self.timeout_s = float(timeout_s)
+        self._explicit_local_enabled = bool(
+            os.environ.get("MARGOT_LLM_BASE_URL") and self._is_local_url(self.base_url)
+        )
+
+    @staticmethod
+    def _is_local_url(url: str) -> bool:
+        low = url.lower()
+        return low.startswith("http://localhost") or low.startswith("http://127.0.0.1")
 
     @property
     def enabled(self) -> bool:
-        return bool(self.api_key)
+        return bool(self.api_key) or (self._explicit_local_enabled and self._is_local_url(self.base_url))
+
+    def configure(
+        self,
+        *,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model: str | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        if base_url is not None and base_url.strip():
+            self.base_url = base_url.strip().rstrip("/")
+        if model is not None and model.strip():
+            self.model = model.strip()
+        if api_key is not None:
+            self.api_key = api_key.strip()
+        if enabled is False:
+            self.api_key = ""
+            self._explicit_local_enabled = False
+        elif enabled is True and self._is_local_url(self.base_url):
+            self._explicit_local_enabled = True
+        return self.config_summary()
+
+    def config_summary(self) -> dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "base_url": self.base_url,
+            "model": self.model,
+            "has_api_key": bool(self.api_key),
+            "is_local": self._is_local_url(self.base_url),
+        }
 
     def decide_autonomous(
         self,
@@ -522,13 +574,13 @@ class LLMDirector:
             }
         ).encode("utf-8")
 
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
         req = urllib.request.Request(
             f"{self.base_url}/chat/completions",
             data=body,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.api_key}",
-            },
+            headers=headers,
             method="POST",
         )
         try:

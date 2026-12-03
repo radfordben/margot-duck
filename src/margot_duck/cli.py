@@ -413,6 +413,54 @@ def duck_deploy(
     console.print(f"[cyan]Rollback command:[/cyan] {res.rollback_cmd}")
 
 
+@duck_app.command("rehearse")
+def duck_rehearse(
+    host: str = typer.Option("microduck.local", "--host", help="Target MicroDuck hostname"),
+    hf_user: str = typer.Option("<hf-user>", "--hf-user", help="Hugging Face username for publish commands"),
+    socket_path: Path | None = typer.Option(None, "--socket", help="Optional robotd / duck-sim Unix socket"),
+    out: Path | None = typer.Option(None, "--out", help="Write full JSON rehearsal report"),
+    live_only: bool = typer.Option(False, "--live-only", help="Fail if no live duck-sim/robotd socket is running"),
+) -> None:
+    """Validate all custom bundles, rehearse robotd RPC, and emit HF publish + hardware deploy commands."""
+    from margot_duck.hardware.rehearsal import rehearse_bundle_catalog
+
+    rep = rehearse_bundle_catalog(
+        hf_user=hf_user,
+        host=host,
+        socket_path=socket_path,
+        allow_ephemeral_harness=not live_only,
+    )
+    sr = rep.socket_rehearsal
+    sock_style = "green" if sr.passed else "red"
+    console.print(
+        f"[bold]Socket rehearsal[/bold] ({sr.mode} @ {sr.socket_path}): "
+        f"[{sock_style}]{'PASS' if sr.passed else 'FAIL'}[/{sock_style}] ({len(sr.checks)} checks)"
+    )
+    table = Table(title="Custom Bundle Hardware & HF Publish Readiness")
+    table.add_column("Bundle")
+    table.add_column("Contract")
+    table.add_column("Verdict")
+    table.add_column("p95 (ms)")
+    table.add_column("HW Ready")
+    table.add_column("HF Ready")
+    for b in rep.bundles:
+        table.add_row(
+            b.name,
+            b.contract,
+            b.verdict,
+            f"{b.p95_ms:.3f}",
+            "[green]YES[/green]" if b.ready_for_hardware else "[yellow]NO[/yellow]",
+            "[green]YES[/green]" if b.ready_for_hf else "[yellow]NO[/yellow]",
+        )
+    console.print(table)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(rep.to_dict(), indent=2) + "\n")
+        console.print(f"[cyan]Saved rehearsal report[/cyan] -> {out}")
+    if not sr.passed:
+        raise typer.Exit(code=1)
+
+
 # ---------------------------------------------------------------------------
 # `margot s0` subcommands for unified walking + 21-emotion S0 stack
 # ---------------------------------------------------------------------------

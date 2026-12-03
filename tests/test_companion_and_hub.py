@@ -172,6 +172,49 @@ def test_hub_static_catalog_runs_and_hardware_endpoints() -> None:
     assert dry.status_code == 200
     assert "robotctl policy load walk" in dry.json()["output"]
 
+    # Fleet rehearsal endpoint (bundle validation + ephemeral robotd socket RPC)
+    reh = client.post(
+        "/api/hardware/rehearse",
+        json={"host": "microduck.local", "hf_user": "radfordben"},
+    )
+    assert reh.status_code == 200
+    reh_data = reh.json()
+    assert reh_data["socket_rehearsal"]["passed"] is True
+    assert "velstand-colab" in reh_data["passing_bundles"]
+
+
+def test_llm_director_runtime_config_and_new_trick_patterns() -> None:
+    from margot_duck.companion.brain import LLMDirector
+
+    d = LLMDirector(api_key="")
+    assert d.enabled is False
+
+    # Local OpenAI-compatible server (e.g., Ollama) enables without secret key
+    cfg = d.configure(base_url="http://localhost:11434/v1", model="llama3.2", enabled=True)
+    assert cfg["enabled"] is True
+    assert cfg["is_local"] is True
+    assert cfg["model"] == "llama3.2"
+    assert "api_key" not in cfg
+
+    # Cloud key sets has_api_key without ever exposing raw key
+    cfg2 = d.configure(base_url="https://api.openai.com/v1", api_key="sk-test-secret", model="gpt-4o-mini")
+    assert cfg2["enabled"] is True
+    assert cfg2["has_api_key"] is True
+    assert "sk-test-secret" not in str(cfg2)
+
+    # Disconnecting clears key and falls back to offline RuleBasedDirector
+    cfg3 = d.configure(enabled=False)
+    assert cfg3["enabled"] is False
+    assert cfg3["has_api_key"] is False
+
+    # Bow and nod-dance patterns route cleanly when available
+    p = PerceptionFrame(sim_time=1.0)
+    v = CompanionVitals()
+    bow_dir = d.decide_utterance("Take a polite bow!", p, v, ["bow-colab", "nod-dance-colab"])
+    assert bow_dir.trick == "bow-colab"
+    dance_dir = d.decide_utterance("Do a nod dance!", p, v, ["bow-colab", "nod-dance-colab"])
+    assert dance_dir.trick == "nod-dance-colab"
+
 
 @pytest.mark.upstream
 @pytest.mark.skipif(not HAS_UPSTREAM, reason="Run ./scripts/setup.sh first")
@@ -182,6 +225,16 @@ def test_hub_live_companion_integration_with_sim() -> None:
     r_chat = client.post("/api/companion/chat", json={"message": "Be happy and wag!"})
     assert r_chat.status_code == 200
     assert r_chat.json()["directive"]["emotion"] == "happy"
+
+    r_llm = client.post(
+        "/api/companion/llm",
+        json={"base_url": "http://localhost:11434/v1", "model": "qwen2.5", "enabled": True},
+    )
+    assert r_llm.status_code == 200
+    assert r_llm.json()["llm_enabled"] is True
+    r_llm_off = client.post("/api/companion/llm", json={"enabled": False})
+    assert r_llm_off.status_code == 200
+    assert r_llm_off.json()["llm_enabled"] is False
 
     r_int = client.post("/api/companion/interact", json={"kind": "treat"})
     assert r_int.status_code == 200

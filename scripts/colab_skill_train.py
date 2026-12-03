@@ -74,7 +74,7 @@ SKILL_DEFAULTS: dict[str, dict[str, object]] = {
     "hop": {
         "use_symmetry": True,
         "episode_steps": 350,
-        "fall_tilt_deg": 42.0,
+        "fall_tilt_deg": 38.0,
     },
     "sprint": {
         "use_symmetry": True,
@@ -84,12 +84,12 @@ SKILL_DEFAULTS: dict[str, dict[str, object]] = {
     "bow": {
         "use_symmetry": True,
         "episode_steps": 250,
-        "fall_tilt_deg": 65.0,
+        "fall_tilt_deg": 55.0,
     },
     "nod_dance": {
-        "use_symmetry": False,
+        "use_symmetry": True,
         "episode_steps": 250,
-        "fall_tilt_deg": 45.0,
+        "fall_tilt_deg": 36.0,
     },
 }
 
@@ -353,13 +353,8 @@ class WarpCustomSkillEnv:
             self.twist_cmd[env_ids, 0] = vx
             self.twist_cmd[env_ids, 2] = vyaw
         elif self.skill == "hop":
-            # Optional gentle forward hop bias encoded in twist_cmd[0] in [0.0, 0.12]
-            vx = torch.where(
-                torch.rand(m, device=self.dev) < 0.7,
-                torch.zeros(m, device=self.dev),
-                torch.empty(m, device=self.dev).uniform_(0.0, 0.12),
-            )
-            self.twist_cmd[env_ids, 0] = vx
+            # Pure in-place vertical hop: keep twist_cmd strictly zero
+            self.twist_cmd[env_ids] = 0.0
 
     def reset_all(self) -> torch.Tensor:
         obs_dict, _ = self.env.reset()
@@ -448,35 +443,35 @@ class WarpCustomSkillEnv:
             primary_metric = fz_r
 
         elif self.skill == "hop":
-            # Closed-loop state-based rhythmic two-foot hop (no clock input in 61D obs):
-            # - Zero standing-still floor: upright & vx bonuses are strictly gated by vertical bounce |vz| or air.
-            # - Dense |vz| shaping rewards BOTH crouch-loading (vz < 0) and explosive launch (vz > 0).
-            # - High trunk apex + simultaneous two-foot clearance (min_foot_z) drives real airborne hops.
+            # Upright in-place two-foot vertical pogo hop (Markovian, soft landing < 90 m/s^2):
+            # - Strong XY velocity & drift penalties stop forward kangaroo bounding.
+            # - Strong head/neck calm penalty stops head-flinging momentum cheats.
+            # - Cushioning impact penalty starting above 11 m/s^2 protects XL330 gears.
             min_foot_z = torch.minimum(fz_l, fz_r)
             both_air = (min_foot_z > 0.008).float()
-            bounce_gate = torch.clamp(torch.abs(vz) / 0.22 + min_foot_z / 0.008, 0.0, 1.0)
-            rew_bounce_vel = 6.5 * torch.clamp(torch.abs(vz), 0.0, 0.75)
-            rew_trunk_high = 95.0 * torch.clamp(trunk_z - 0.120, 0.0, 0.055)
-            rew_flight = 240.0 * torch.clamp(min_foot_z, 0.0, 0.040) + 4.5 * both_air
+            bounce_gate = torch.clamp(torch.abs(vz) / 0.20 + min_foot_z / 0.008, 0.0, 1.0)
+            rew_bounce_vel = 6.2 * torch.clamp(torch.abs(vz), 0.0, 0.65)
+            rew_trunk_high = 95.0 * torch.clamp(trunk_z - 0.118, 0.0, 0.050)
+            rew_flight = 250.0 * torch.clamp(min_foot_z, 0.0, 0.036) + 4.2 * both_air
             pen_asym = -24.0 * ((fz_l - fz_r) ** 2)
-            vx_err = (lin_vel_b[:, 0] - self.twist_cmd[:, 0]) ** 2
-            rew_vx = 1.0 * torch.exp(-vx_err / 0.05) * bounce_gate
-            pen_lat = -1.6 * (lin_vel_b[:, 1] ** 2 + ang_vel_b[:, 2] ** 2)
-            pen_drift = -0.8 * (pos_xy[:, 1] ** 2)
+            pen_xy_vel = -2.6 * (lin_vel_b[:, 0] ** 2 + lin_vel_b[:, 1] ** 2) - 1.5 * (ang_vel_b[:, 2] ** 2)
+            pen_xy_drift = -1.8 * (pos_xy ** 2).sum(dim=-1)
+            pen_head_tuck = -1.6 * (q_rel[:, self.head_idx] ** 2).sum(dim=-1)
+            pen_soft_land = -0.045 * torch.clamp(impact_az - 30.0, min=0.0)
             rew = (
                 rew_bounce_vel
                 + rew_trunk_high
                 + rew_flight
-                + rew_vx
-                + 2.4 * rew_upright * bounce_gate
-                + 0.25 * rew_head_calm
+                + 2.6 * rew_upright * bounce_gate
+                + 1.6 * rew_head_calm
+                + pen_head_tuck
                 + pen_asym
-                + pen_lat
-                + pen_drift
-                + pen_rate * 0.45
+                + pen_xy_vel
+                + pen_xy_drift
+                + pen_rate * 0.65
                 + pen_vel * 0.6
-                + pen_ang_xy
-                + pen_impact * 1.1
+                + pen_ang_xy * 1.2
+                + pen_soft_land
             )
             primary_metric = min_foot_z
 
@@ -523,25 +518,62 @@ class WarpCustomSkillEnv:
             primary_metric = vx
 
         elif self.skill == "bow":
-            bell = torch.sin(math.pi * torch.clamp(t_sec / 4.0, 0.0, 1.0)) ** 2
-            target_pitch = 0.46 * bell
-            gx_ref = -torch.sin(target_pitch)
-            rew_bow = 4.2 * torch.exp(-((grav[:, 0] - gx_ref) ** 2 + grav[:, 1] ** 2) / 0.035)
-            rew_feet = 1.5 * torch.exp(-((fz_l ** 2 + fz_r ** 2) / 0.00012))
-            pen_drift = -1.0 * (pos_xy ** 2).sum(dim=-1)
-            rew = rew_bow + rew_feet + pen_drift + pen_rate + pen_vel + pen_impact
+            # Polite static forward bow (Markovian): both feet planted, torso pitched ~20 deg forward,
+            # neck & head dipped gracefully forward with zero yaw/roll drift and gentle damping.
+            feet_plant = torch.exp(-((fz_l ** 2 + fz_r ** 2) / 0.00018))
+            target_pitch = 0.34
+            gx_ref = -math.sin(target_pitch)
+            rew_torso_bow = 4.6 * torch.exp(-((grav[:, 0] - gx_ref) ** 2) / 0.028) * feet_plant
+            rew_no_roll = 1.8 * torch.exp(-(grav[:, 1] ** 2) / 0.020) * feet_plant
+            # Neck pitch (idx 5) and head pitch (idx 6) dip forward cleanly; head yaw/roll stay centered
+            rew_head_dip = (
+                2.4
+                * torch.exp(-((q_rel[:, 5] - 0.42) ** 2 + (q_rel[:, 6] - 0.38) ** 2) / 0.14)
+                * torch.exp(-(q_rel[:, 7] ** 2 + q_rel[:, 8] ** 2) / 0.08)
+                * feet_plant
+            )
+            rew_z = 1.2 * torch.exp(-((trunk_z - 0.108) ** 2) / 0.0009) * feet_plant
+            pen_drift = -2.2 * (pos_xy ** 2).sum(dim=-1) - 2.0 * (lin_vel_b[:, :2] ** 2).sum(dim=-1)
+            rew = (
+                rew_torso_bow
+                + rew_no_roll
+                + rew_head_dip
+                + 1.6 * feet_plant
+                + rew_z
+                + pen_drift
+                + pen_rate * 1.4
+                + pen_vel * 1.2
+                + pen_ang_xy * 1.2
+                + pen_impact
+            )
             primary_metric = -grav[:, 0]
 
         else:  # nod_dance
-            sway_roll = 0.16 * torch.sin(2.0 * math.pi * 0.8 * t_sec)
-            nod_pitch = 0.32 * torch.sin(2.0 * math.pi * 1.6 * t_sec)
-            gy_ref = torch.sin(sway_roll)
-            rew_sway = 2.8 * torch.exp(-((grav[:, 1] - gy_ref) ** 2 + grav[:, 0] ** 2) / 0.03)
-            rew_nod = 2.2 * torch.exp(-((q_rel[:, 6] - nod_pitch) ** 2) / 0.04)
-            rew_feet = 1.5 * torch.exp(-((fz_l ** 2 + fz_r ** 2) / 0.00012))
-            pen_drift = -1.0 * (pos_xy ** 2).sum(dim=-1)
-            rew = rew_sway + rew_nod + rew_feet + pen_drift + pen_rate + pen_vel + pen_impact
-            primary_metric = torch.abs(q_rel[:, 6])
+            # Closed-loop Markovian head-bob & body-sway dance (no wall-clock phase in 61D obs):
+            # - Both feet remain firmly planted while neck/head pitch and gentle roll sway oscillate.
+            # - Uprightness is gated by rhythmic head/neck velocity so standing frozen earns little.
+            feet_plant = torch.exp(-((fz_l ** 2 + fz_r ** 2) / 0.00018))
+            head_vel = torch.abs(dq[:, 5]) + torch.abs(dq[:, 6])
+            roll_sway_vel = torch.abs(ang_vel_b[:, 0])
+            dance_gate = torch.clamp(head_vel / 1.8 + roll_sway_vel / 0.6, 0.0, 1.0)
+            rew_nod_vel = 3.2 * torch.clamp(head_vel, 0.0, 4.2) * feet_plant
+            rew_sway_vel = 1.8 * torch.clamp(roll_sway_vel, 0.0, 1.4) * feet_plant
+            rew_z = 1.4 * torch.exp(-((trunk_z - 0.116) ** 2) / 0.0009) * feet_plant
+            pen_head_limit = -2.0 * torch.clamp(torch.abs(q_rel[:, 5]) - 0.55, min=0.0) ** 2 - 2.0 * torch.clamp(torch.abs(q_rel[:, 6]) - 0.55, min=0.0) ** 2
+            pen_drift = -2.4 * (pos_xy ** 2).sum(dim=-1) - 2.0 * (lin_vel_b[:, :2] ** 2).sum(dim=-1) - 1.2 * (ang_vel_b[:, 2] ** 2)
+            rew = (
+                rew_nod_vel
+                + rew_sway_vel
+                + 2.4 * rew_upright * feet_plant * (0.20 + 0.80 * dance_gate)
+                + 1.4 * feet_plant
+                + rew_z
+                + pen_head_limit
+                + pen_drift
+                + pen_rate * 0.75
+                + pen_vel * 0.4
+                + pen_impact
+            )
+            primary_metric = head_vel
 
         fell = (tilt_rad > self.fall_tilt_rad) | (trunk_z < 0.062)
         # Terminal fall penalty is NOT scaled by CTRL_DT so falling always outweighs short-term reward farming
@@ -592,7 +624,7 @@ def main() -> None:
 
     env = WarpCustomSkillEnv(skill=skill, num_envs=num_envs, device="cuda:0")
     use_warm = bool(warm_onnx and Path(warm_onnx).exists())
-    warm_log_std = -0.95 if skill == "hop" else -1.35
+    warm_log_std = -1.05 if skill in ("hop", "nod_dance") else -1.35
     ac = SkillActorCritic(log_std_init=warm_log_std if use_warm else -0.8).to(env.dev)
     if use_warm:
         load_warm_start_onnx(ac.actor, Path(warm_onnx), env.dev)

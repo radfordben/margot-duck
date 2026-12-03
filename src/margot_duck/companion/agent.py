@@ -331,13 +331,40 @@ class CompanionAgent:
                 self._record_decision(d)
                 self._last_goal_logged = d.goal
 
+    def configure_llm(
+        self,
+        *,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model: str | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if not isinstance(self.director, LLMDirector):
+                fallback = (
+                    self.director if isinstance(self.director, RuleBasedDirector) else RuleBasedDirector()
+                )
+                self.director = LLMDirector(fallback=fallback)
+            self.director.configure(
+                api_key=api_key,
+                base_url=base_url,
+                model=model,
+                enabled=enabled,
+            )
+            return self.state_dict_unlocked()
+
     def state_dict_unlocked(self) -> dict[str, Any]:
-        llm_enabled = isinstance(self.director, LLMDirector) and self.director.enabled
+        llm_cfg = (
+            self.director.config_summary()
+            if isinstance(self.director, LLMDirector)
+            else {"enabled": False, "base_url": "", "model": "", "has_api_key": False, "is_local": False}
+        )
         return {
             "vitals": self.vitals.to_dict(),
             "active_trick": self._active_trick,
             "target_xy": list(self.target_xy) if self.target_xy is not None else None,
-            "llm_enabled": llm_enabled,
+            "llm_enabled": bool(llm_cfg["enabled"]),
+            "llm_config": llm_cfg,
             "director_name": type(self.director).__name__,
             "available_tricks": self.dispatcher.available_tricks(),
             "quack": (

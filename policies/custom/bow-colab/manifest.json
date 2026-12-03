@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "name": "bow-colab",
+  "kind": "episodic",
+  "entry_pose": "standing",
+  "description": "Colab T4 warm-started polite forward bow (BAM M6 + +-1 deg backlash, 110 iters / 5.4M steps; neck +0.57 rad, head +0.48 rad, 0.09 Nm hold, 9/9 BAM M6 PASS).",
+  "command": {
+    "encoding": "constant",
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "velocity [vx, vy, vyaw] (zeros if unused)",
+    "head": "4D neck/head deltas in rad (zeros if unused)",
+    "body": "6D body pose deltas (zeros if unused)"
+  },
+  "duration_s": 4.5,
+  "chain": false,
+  "training": {
+    "exported": "2026-12-03T04:06:33Z",
+    "source_file": "policy.onnx"
+  },
+  "eval": {
+    "verdict": "PASS",
+    "survival_rate": 1.0,
+    "mean_vel_rmse": 0.183,
+    "max_torque_nm": 0.2263,
+    "max_impact_az": 23.87,
+    "p95_inference_ms": 0.138
+  }
+}

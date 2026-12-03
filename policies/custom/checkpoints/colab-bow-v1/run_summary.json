@@ -1,0 +1,28 @@
+{
+  "run_name": "colab-bow-v1",
+  "skill": "bow",
+  "task_id": "MargotWarp-bow-Backlash-MicroDuck",
+  "num_envs": 2048,
+  "max_iterations": 110,
+  "total_steps": 5406720,
+  "use_symmetry": true,
+  "wall_seconds": 565.6,
+  "onnx_parity_err": 4.76837158203125e-07,
+  "final_metrics": {
+    "iteration": 109,
+    "step": 5406720,
+    "skill": "bow",
+    "ep_rew_mean": 22.566,
+    "primary_metric": -0.0702,
+    "fall_rate": 0.00063,
+    "mean_tilt_deg": 6.05,
+    "mean_vx": -0.079,
+    "right_lift_mm": 0.84,
+    "policy_std": 0.2617,
+    "value_loss": 0.51037,
+    "surrogate_loss": 0.08855,
+    "steps_per_sec": 9559.8,
+    "wall_s": 565.6
+  },
+  "checkpoint": "model_109.pt"
+}

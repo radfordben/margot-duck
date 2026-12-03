@@ -9,7 +9,7 @@ license: apache-2.0
 
 # MicroDuck Policy: `hop-colab`
 
-Colab T4 warm-started bounding hop prototype (SIM-ONLY WARN: 8/9 full BAM M6; 14 two-foot hops to 33.8 mm clearance in 5s, bounds forward at ~0.45 m/s with neck tucked, peak |az| 90.8 m/s^2, fell on latency_0ms).
+Colab T4 warm-started upright two-foot hop (BAM M6 + +-1 deg backlash, 140 iters / 6.88M steps; 24 hops to 26.3 mm clearance in 5s, upright neck, peak |az| 75.0 m/s^2, BAM M6 PASS; note latency_0ms fell at 1.74s).
 
 ## Install on a real MicroDuck
 
@@ -36,6 +36,6 @@ sudo robotctl policy remove hop-colab
 - **Verdict**: `PASS`
 - **Survival rate**: `1.0`
 - **Peak torque**: `0.6405 Nm`
-- **Peak impact |a_z|**: `84.37 m/s²`
-- **p95 CPU latency**: `0.081 ms`
+- **Peak impact |a_z|**: `64.66 m/s²`
+- **p95 CPU latency**: `0.107 ms`
 

@@ -971,9 +971,16 @@ function updateVitalsUI(v, activeTrick, targetXy) {
 function renderCompanionState(comp) {
   state.companion = comp;
   updateVitalsUI(comp.vitals, comp.active_trick, comp.target_xy);
+  const llmCfg = comp.llm_config || {};
   $("#comp-kpi-director").textContent = comp.llm_enabled
-    ? "LLMDirector (connected)"
+    ? `LLMDirector (${llmCfg.model || "connected"})`
     : "RuleBasedDirector (offline)";
+  if (llmCfg.base_url && document.activeElement !== $("#llm-base-url")) {
+    $("#llm-base-url").value = llmCfg.base_url;
+  }
+  if (llmCfg.model && document.activeElement !== $("#llm-model")) {
+    $("#llm-model").value = llmCfg.model;
+  }
 
   const chatBox = $("#comp-chat-box");
   if (!comp.chat || comp.chat.length === 0) {
@@ -1877,6 +1884,76 @@ function wireUI() {
   $("#btn-copy-train-cmd").addEventListener("click", () => {
     navigator.clipboard?.writeText($("#tr-cmd-out").textContent);
     showToast("Copied training command");
+  });
+
+  // Companion OpenAI-compatible LLM Brain configuration
+  $("#comp-llm-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      const base_url = $("#llm-base-url").value.trim();
+      const model = $("#llm-model").value.trim();
+      const api_key = $("#llm-api-key").value.trim();
+      const comp = await apiJson("/api/companion/llm", {
+        method: "POST",
+        body: JSON.stringify({
+          base_url,
+          model,
+          api_key: api_key || undefined,
+          enabled: true,
+        }),
+      });
+      $("#llm-api-key").value = "";
+      renderCompanionState(comp);
+      showToast(
+        comp.llm_enabled
+          ? `Connected LLM brain (${comp.llm_config?.model || model})`
+          : "Provide an API key or localhost base URL to enable LLM"
+      );
+    } catch (e) {
+      showToast(`LLM config error: ${e.message}`);
+    }
+  });
+  $("#btn-llm-disconnect").addEventListener("click", async () => {
+    const comp = await apiJson("/api/companion/llm", {
+      method: "POST",
+      body: JSON.stringify({ enabled: false }),
+    });
+    renderCompanionState(comp);
+    showToast("Switched Companion Brain back to offline RuleBasedDirector");
+  });
+
+  // Fleet hardware rehearsal & Hugging Face publish command generator
+  $("#btn-hw-rehearse").addEventListener("click", async () => {
+    $("#hw-rehearse-out").textContent = "Running ONNX contract checks + robotd Unix-socket rehearsal...";
+    try {
+      const rep = await apiJson("/api/hardware/rehearse", {
+        method: "POST",
+        body: JSON.stringify({
+          host: $("#hw-rehearse-host").value.trim() || "microduck.local",
+          hf_user: $("#hw-hf-user").value.trim() || "<hf-user>",
+        }),
+      });
+      const sr = rep.socket_rehearsal;
+      const lines = [
+        `Socket rehearsal (${sr.mode} @ ${sr.socket_path}): ${sr.passed ? "PASS" : "FAIL"} (${sr.checks.length} checks)`,
+        `Hardware-ready bundles (${rep.passing_bundles.length}): ${rep.passing_bundles.join(", ") || "none"}`,
+        `Flagged / sim-only (${rep.flagged_bundles.length}): ${rep.flagged_bundles.join(", ") || "none"}`,
+        "",
+        "=== Hugging Face Hub Publish Commands (PASS bundles) ===",
+      ];
+      for (const b of rep.bundles) {
+        if (b.hf_publish_cmd) lines.push(b.hf_publish_cmd);
+      }
+      lines.push("", "=== Real MicroDuck Deploy Commands (PASS bundles) ===");
+      for (const b of rep.bundles) {
+        if (b.hardware_deploy_cmd) lines.push(`# ${b.name} (${b.contract}, ${b.p95_ms} ms p95)\n${b.hardware_deploy_cmd}`);
+      }
+      $("#hw-rehearse-out").textContent = lines.join("\n");
+      showToast(`Rehearsal complete: ${rep.passing_bundles.length} passing bundles`);
+    } catch (e) {
+      $("#hw-rehearse-out").textContent = `Rehearsal failed:\n${e.message}`;
+      showToast("Rehearsal failed");
+    }
   });
 
   // Hardware dry-deploy validator

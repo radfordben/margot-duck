@@ -1,0 +1,28 @@
+{
+  "run_name": "colab-hop-v4",
+  "skill": "hop",
+  "task_id": "MargotWarp-hop-Backlash-MicroDuck",
+  "num_envs": 2048,
+  "max_iterations": 140,
+  "total_steps": 6881280,
+  "use_symmetry": true,
+  "wall_seconds": 806.8,
+  "onnx_parity_err": 4.76837158203125e-07,
+  "final_metrics": {
+    "iteration": 139,
+    "step": 6881280,
+    "skill": "hop",
+    "ep_rew_mean": 16.17,
+    "primary_metric": 0.0048,
+    "fall_rate": 0.00142,
+    "mean_tilt_deg": 7.79,
+    "mean_vx": 0.113,
+    "right_lift_mm": 10.99,
+    "policy_std": 0.3438,
+    "value_loss": 0.67287,
+    "surrogate_loss": 0.12702,
+    "steps_per_sec": 8530.2,
+    "wall_s": 806.7
+  },
+  "checkpoint": "model_139.pt"
+}

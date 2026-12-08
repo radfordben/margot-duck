@@ -114,6 +114,13 @@ TRICK_PATTERNS: list[tuple[tuple[str, ...], str, float, str, str]] = [
         "proud",
     ),
     (
+        ("kick left", "left kick", "left foot", "southpaw"),
+        "kick-left-colab",
+        4.0,
+        "Lining up a left-foot soccer kick.",
+        "excited",
+    ),
+    (
         ("kick", "soccer", "punt", "football"),
         "kick-right-colab",
         4.5,
@@ -126,6 +133,13 @@ TRICK_PATTERNS: list[tuple[tuple[str, ...], str, float, str, str]] = [
         4.5,
         "Dipping down to inspect the floor.",
         "curious",
+    ),
+    (
+        ("sneak", "stealth", "creep", "tiptoe", "low crouch"),
+        "sneak-colab",
+        5.5,
+        "Dropping into a sneaky crouch waddle.",
+        "focused",
     ),
     (
         ("sit down", "take a seat", "sit", "crouch"),
@@ -146,6 +160,20 @@ TRICK_PATTERNS: list[tuple[tuple[str, ...], str, float, str, str]] = [
         "hop-colab",
         5.0,
         "Popping a few bouncy two-foot hops.",
+        "playful",
+    ),
+    (
+        ("spin", "pirouette", "twirl", "360"),
+        "spin-colab",
+        5.0,
+        "Spinning a full 360-degree duck pirouette.",
+        "excited",
+    ),
+    (
+        ("waddle dance", "happy dance", "celebration", "tap dance", "party dance"),
+        "waddle-dance-colab",
+        5.5,
+        "Breaking into a full-body celebration waddle dance.",
         "playful",
     ),
     (
@@ -189,13 +217,29 @@ class CompanionDirector(Protocol):
 
 
 class RuleBasedDirector:
-    """Fast deterministic companion director with ToF obstacle avoidance, target follow, and chat NLP."""
+    """Fast deterministic companion director with learned ToF obstacle avoidance, target follow, and chat NLP."""
 
-    def __init__(self, seed: int = 42) -> None:
+    def __init__(self, seed: int = 42, *, use_learned_tof_nav: bool = True) -> None:
         self._rng = np.random.default_rng(seed)
         self._wander_phase_until = 0.0
         self._wander_twist: tuple[float, float, float] = (0.0, 0.0, 0.0)
         self._wander_emotion: str = "curious"
+        self._tof_nav: Any | None = None
+        if use_learned_tof_nav:
+            self._try_load_tof_nav()
+
+    def _try_load_tof_nav(self) -> None:
+        try:
+            from margot_duck.companion.tof_nav import DEFAULT_TOF_NAV_ONNX, LearnedToFNavigator
+
+            if DEFAULT_TOF_NAV_ONNX.exists():
+                self._tof_nav = LearnedToFNavigator(DEFAULT_TOF_NAV_ONNX)
+        except Exception:
+            self._tof_nav = None
+
+    @property
+    def has_learned_tof_nav(self) -> bool:
+        return self._tof_nav is not None
 
     def decide_autonomous(
         self,
@@ -221,6 +265,8 @@ class RuleBasedDirector:
             dist = perception.target_distance_m
             bearing = perception.target_bearing_rad or 0.0
             if dist < 0.22:
+                if self._tof_nav is not None:
+                    self._tof_nav.reset()
                 return CompanionDirective(
                     emotion="affectionate" if vitals.affection > 0.6 else "happy",
                     twist=(0.0, 0.0, 0.0),
@@ -230,7 +276,23 @@ class RuleBasedDirector:
                     goal="arrived",
                     source="autonomous",
                 )
-            # Obstacle avoidance takes priority even while following
+            # Prefer learned 73D -> 3D VL53L5CX ToF obstacle navigator when trained ONNX & ToF grid exist
+            if self._tof_nav is not None and perception.tof_flat is not None and len(perception.tof_flat) == 64:
+                twist = self._tof_nav.compute_twist(perception)
+                head_yaw = float(np.clip(bearing * 0.65, -0.55, 0.55))
+                avoiding = perception.nearest_obstacle_m < 0.50
+                return CompanionDirective(
+                    emotion="focused" if avoiding else ("excited" if dist > 0.6 else "curious"),
+                    twist=twist,
+                    head_look=(0.0, 0.05, head_yaw, 0.0),
+                    reason=(
+                        f"Learned ToF nav (dist={dist:.2f} m, min_tof={perception.nearest_obstacle_m:.2f} m, "
+                        f"cmd=({twist[0]:+.2f},{twist[1]:+.2f},{twist[2]:+.2f}))"
+                    ),
+                    goal="avoid_obstacle" if avoiding else "follow_target",
+                    source="autonomous",
+                )
+            # Fallback heuristic obstacle avoidance when learned ToF ONNX is not loaded
             if perception.nearest_obstacle_m < 0.34:
                 turn = 0.55 if perception.clear_side == "left" else -0.55
                 return CompanionDirective(

@@ -10,6 +10,11 @@ imgui = app_plugins.imgui
 
 SKILL_LABELS: dict[str, str] = {
     "s0-colab": "S0 21-Emotion",
+    "spin-colab": "Spin 360 (PASS)",
+    "waddle-dance-colab": "Waddle Dance (PASS)",
+    "sneak-colab": "Sneak Crouch (PASS)",
+    "kick-left-colab": "Kick Left (PASS)",
+    "kick-right-colab": "Kick Right (PASS)",
     "bow-colab": "Bow (PASS)",
     "nod-dance-colab": "Nod Dance (PASS)",
     "hop-colab": "Hop (PASS)",
@@ -17,7 +22,6 @@ SKILL_LABELS: dict[str, str] = {
     "one-leg-colab": "One Leg (PASS)",
     "velstand-colab": "Walk + Recover",
     "sit-stand-colab": "Sit / Stand",
-    "kick-right-colab": "Kick Right",
     "ground-pick-colab": "Ground Pick",
     "roulade-colab": "Roulade (FAIL)",
 }

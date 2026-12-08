@@ -1,0 +1,72 @@
+{
+  "winner": "v2",
+  "verdict": "PASS",
+  "benchmark": {
+    "learned_tof_nav": {
+      "controller": "learned_tof_nav",
+      "episodes": 12,
+      "success_rate": 0.833,
+      "collision_rate": 0.167,
+      "fall_rate": 0.0,
+      "mean_final_dist_m": 0.286,
+      "mean_episode_s": 12.48,
+      "p95_inference_ms": 1.0244
+    },
+    "heuristic_reflex": {
+      "controller": "heuristic_reflex",
+      "episodes": 12,
+      "success_rate": 0.333,
+      "collision_rate": 0.083,
+      "fall_rate": 0.0,
+      "mean_final_dist_m": 1.217,
+      "mean_episode_s": 23.03,
+      "p95_inference_ms": 0.9628
+    }
+  },
+  "comparison": {
+    "v1": {
+      "controller": "learned_tof_nav",
+      "episodes": 12,
+      "success_rate": 0.667,
+      "collision_rate": 0.167,
+      "fall_rate": 0.0,
+      "mean_final_dist_m": 0.556,
+      "mean_episode_s": 17.67,
+      "p95_inference_ms": 0.9921
+    },
+    "v2": {
+      "controller": "learned_tof_nav",
+      "episodes": 12,
+      "success_rate": 0.833,
+      "collision_rate": 0.167,
+      "fall_rate": 0.0,
+      "mean_final_dist_m": 0.286,
+      "mean_episode_s": 12.48,
+      "p95_inference_ms": 1.0244
+    },
+    "heuristic_reflex": {
+      "controller": "heuristic_reflex",
+      "episodes": 12,
+      "success_rate": 0.333,
+      "collision_rate": 0.083,
+      "fall_rate": 0.0,
+      "mean_final_dist_m": 1.217,
+      "mean_episode_s": 23.03,
+      "p95_inference_ms": 0.9466
+    }
+  },
+  "render": {
+    "video": "renders/colab-tof-nav-winner/media/preview.mp4",
+    "contact_sheet": "renders/colab-tof-nav-winner/contact_sheet.png",
+    "frames": 138,
+    "goal_xy": [
+      2.8062777519226074,
+      0.23057778179645538
+    ],
+    "reached": true,
+    "collided": false,
+    "fell": false,
+    "final_dist_m": 0.206,
+    "sim_time_s": 13.8
+  }
+}

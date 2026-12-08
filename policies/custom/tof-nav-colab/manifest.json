@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "name": "tof-nav-colab",
+  "kind": "navigator",
+  "slot": "tof_nav",
+  "obs_len": 73,
+  "action_len": 3,
+  "control_hz": 10,
+  "description": "Calibrated Colab T4 VL53L5CX 8x8 ToF obstacle-avoidance navigator (22.3M steps, ORT err 1.19e-7). Measured 83.3% (10/12) full-physics BAM M6 MuJoCo success rate vs 33.3% reflex baseline, 0% falls, 12.48 s mean arrival.",
+  "eval": {
+    "verdict": "PASS",
+    "success_rate": 0.833,
+    "collision_rate": 0.167,
+    "fall_rate": 0.0,
+    "mean_final_dist_m": 0.286,
+    "mean_episode_s": 12.48,
+    "p95_inference_ms": 1.024
+  }
+}

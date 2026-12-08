@@ -63,7 +63,7 @@ CTRL_DT = 0.02
 # Exact MicroDuck left-right symmetry permutation (verified in src/margot_duck/contract.py)
 # Joint order: 0-4 left leg, 5-8 neck/head, 9-13 right leg
 JOINT_MIRROR_PERM = [9, 10, 11, 12, 13, 5, 6, 7, 8, 0, 1, 2, 3, 4]
-JOINT_MIRROR_SIGN = [-1.0, -1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -1.0, -1.0, -1.0, -1.0, 1.0, 1.0, 1.0]
+JOINT_MIRROR_SIGN = [-1.0, -1.0, -1.0, -1.0, -1.0, 1.0, 1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0]
 
 SKILL_DEFAULTS: dict[str, dict[str, object]] = {
     "one_leg": {
@@ -90,6 +90,22 @@ SKILL_DEFAULTS: dict[str, dict[str, object]] = {
         "use_symmetry": True,
         "episode_steps": 250,
         "fall_tilt_deg": 36.0,
+    },
+    "spin": {
+        "use_symmetry": False,  # asymmetric CCW 360-deg pirouette in place
+        "episode_steps": 350,
+        "fall_tilt_deg": 40.0,
+    },
+    "waddle_dance": {
+        "use_symmetry": True,
+        "episode_steps": 300,
+        "fall_tilt_deg": 38.0,
+    },
+    "sneak": {
+        "use_symmetry": True,
+        "episode_steps": 400,
+        "fall_tilt_deg": 40.0,
+        "fall_trunk_z": 0.050,
     },
 }
 
@@ -301,6 +317,7 @@ class WarpCustomSkillEnv:
         self.use_symmetry = bool(self.cfg_meta["use_symmetry"])
         self.episode_steps = int(self.cfg_meta["episode_steps"])
         self.fall_tilt_rad = math.radians(float(self.cfg_meta["fall_tilt_deg"]))
+        self.fall_trunk_z = float(self.cfg_meta.get("fall_trunk_z", 0.062))
 
         base_cfg = make_microduck_velstand_env_cfg(rough=False)
         cfg = make_backlash_variant(base_cfg, MICRODUCK_ALLCOLLISIONS_BACKLASH_ROBOT_CFG)
@@ -323,6 +340,40 @@ class WarpCustomSkillEnv:
         self.left_foot_sid = site_names.index("left_foot")
         self.right_foot_sid = site_names.index("right_foot")
 
+        # Handle both 14-DOF and newer upstream 15-DOF (with mouth) envs while freezing our 61D/14D contract
+        canonical_14 = (
+            "left_hip_yaw",
+            "left_hip_roll",
+            "left_hip_pitch",
+            "left_knee",
+            "left_ankle",
+            "neck_pitch",
+            "head_pitch",
+            "head_yaw",
+            "head_roll",
+            "right_hip_yaw",
+            "right_hip_roll",
+            "right_hip_pitch",
+            "right_knee",
+            "right_ankle",
+        )
+        self.env_act_dim = int(self.env.action_manager.total_action_dim)
+        act_term = self.env.action_manager.get_term("joint_pos")
+        env_jnames = list(getattr(act_term, "_target_names", None) or [
+            n for n in self.robot.joint_names if not n.startswith("passive_")
+        ])
+        if self.env_act_dim > ACT_DIM and all(n in env_jnames for n in canonical_14):
+            self.j14_idx = torch.tensor(
+                [env_jnames.index(n) for n in canonical_14], dtype=torch.long, device=self.dev
+            )
+        else:
+            self.j14_idx = torch.arange(ACT_DIM, dtype=torch.long, device=self.dev)
+        self._act_env_buf = torch.zeros(self.N, self.env_act_dim, device=self.dev)
+        print(
+            f"[skill] Upstream env_act_dim={self.env_act_dim} -> canonical 14D indices={self.j14_idx.tolist()}",
+            flush=True,
+        )
+
         self.proprio_48 = torch.zeros(self.N, 48, device=self.dev)
         self.twist_cmd = torch.zeros(self.N, 3, device=self.dev)
         self.head_cmd = torch.zeros(self.N, 4, device=self.dev)
@@ -338,6 +389,28 @@ class WarpCustomSkillEnv:
         self.leg_idx = torch.tensor([0, 1, 2, 3, 4, 9, 10, 11, 12, 13], dtype=torch.long, device=self.dev)
         self.head_idx = torch.tensor([5, 6, 7, 8], dtype=torch.long, device=self.dev)
 
+    def _extract_proprio_48(self, actor_obs: torch.Tensor) -> torch.Tensor:
+        if self.env_act_dim == ACT_DIM:
+            return actor_obs[:, :48]
+        d = self.env_act_dim
+        j = self.j14_idx
+        return torch.cat(
+            [
+                actor_obs[:, 0:6],
+                actor_obs[:, 6 : 6 + d][:, j],
+                actor_obs[:, 6 + d : 6 + 2 * d][:, j],
+                actor_obs[:, 6 + 2 * d : 6 + 3 * d][:, j],
+            ],
+            dim=-1,
+        )
+
+    def _expand_action(self, act_14: torch.Tensor) -> torch.Tensor:
+        if self.env_act_dim == ACT_DIM:
+            return act_14
+        self._act_env_buf.zero_()
+        self._act_env_buf[:, self.j14_idx] = act_14
+        return self._act_env_buf
+
     def _sample_commands(self, env_ids: torch.Tensor) -> None:
         m = int(env_ids.numel())
         self.twist_cmd[env_ids] = 0.0
@@ -352,13 +425,22 @@ class WarpCustomSkillEnv:
             vyaw[still] = 0.0
             self.twist_cmd[env_ids, 0] = vx
             self.twist_cmd[env_ids, 2] = vyaw
-        elif self.skill == "hop":
-            # Pure in-place vertical hop: keep twist_cmd strictly zero
+        elif self.skill == "sneak":
+            # Low crouch stealth creep: 0.10..0.24 m/s forward + gentle turns, 12% crouched stillness
+            vx = torch.empty(m, device=self.dev).uniform_(0.10, 0.24)
+            vyaw = torch.empty(m, device=self.dev).uniform_(-0.35, 0.35)
+            still = torch.rand(m, device=self.dev) < 0.12
+            vx[still] = 0.0
+            vyaw[still] = 0.0
+            self.twist_cmd[env_ids, 0] = vx
+            self.twist_cmd[env_ids, 2] = vyaw
+        elif self.skill in ("hop", "spin", "waddle_dance"):
+            # In-place expressive tricks: keep twist_cmd strictly zero
             self.twist_cmd[env_ids] = 0.0
 
     def reset_all(self) -> torch.Tensor:
         obs_dict, _ = self.env.reset()
-        self.proprio_48.copy_(obs_dict["actor"][:, :48])
+        self.proprio_48.copy_(self._extract_proprio_48(obs_dict["actor"]))
         origin_z = self.env.scene.env_origins[:, 2]
         fl_z = self.robot.data.site_pos_w[:, self.left_foot_sid, 2] - origin_z
         fr_z = self.robot.data.site_pos_w[:, self.right_foot_sid, 2] - origin_z
@@ -375,8 +457,8 @@ class WarpCustomSkillEnv:
         return torch.cat([self.proprio_48, self.twist_cmd, self.head_cmd, self.body_cmd], dim=-1)
 
     def step(self, act_14: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, float]]:
-        obs_dict, _, _term, trunc, _ = self.env.step(act_14)
-        self.proprio_48.copy_(obs_dict["actor"][:, :48])
+        obs_dict, _, _term, trunc, _ = self.env.step(self._expand_action(act_14))
+        self.proprio_48.copy_(self._extract_proprio_48(obs_dict["actor"]))
 
         r = self.robot.data
         origin_xy = self.env.scene.env_origins[:, :2]
@@ -395,7 +477,8 @@ class WarpCustomSkillEnv:
         left_on = fz_l < 0.008
         right_on = fz_r < 0.008
 
-        # Update per-foot air time
+        # Update per-foot air time (snapshot prev_air first for touchdown-transition rewards)
+        prev_air = self.air_time.clone()
         self.air_time[:, 0] = torch.where(left_on, 0.0, self.air_time[:, 0] + CTRL_DT)
         self.air_time[:, 1] = torch.where(right_on, 0.0, self.air_time[:, 1] + CTRL_DT)
 
@@ -548,7 +631,7 @@ class WarpCustomSkillEnv:
             )
             primary_metric = -grav[:, 0]
 
-        else:  # nod_dance
+        elif self.skill == "nod_dance":
             # Closed-loop Markovian head-bob & body-sway dance (no wall-clock phase in 61D obs):
             # - Both feet remain firmly planted while neck/head pitch and gentle roll sway oscillate.
             # - Uprightness is gated by rhythmic head/neck velocity so standing frozen earns little.
@@ -575,7 +658,125 @@ class WarpCustomSkillEnv:
             )
             primary_metric = head_vel
 
-        fell = (tilt_rad > self.fall_tilt_rad) | (trunk_z < 0.062)
+        elif self.skill == "spin":
+            # Crisp in-place 360-deg CCW pirouette (~2.4 rad/s) with alternating stepping feet,
+            # upright head, tight XY centering, and soft impacts.
+            vyaw = ang_vel_b[:, 2]
+            spin_gate = torch.clamp(vyaw / 1.0, 0.0, 1.0)
+            rew_spin_track = 4.4 * torch.exp(-((vyaw - 2.4) ** 2) / 0.85)
+            rew_spin_lin = 1.8 * torch.clamp(vyaw, 0.0, 2.8)
+            single_swing = (left_on ^ right_on).float()
+            swing_z = torch.maximum(fz_l, fz_r)
+            rew_gait = 1.8 * single_swing * torch.clamp(swing_z / 0.022, 0.0, 1.0)
+            rew_z = 1.4 * torch.exp(-((trunk_z - 0.116) ** 2) / 0.0008)
+            pen_xy = -2.6 * (lin_vel_b[:, 0] ** 2 + lin_vel_b[:, 1] ** 2) - 2.4 * (pos_xy ** 2).sum(dim=-1)
+            rew = (
+                rew_spin_track
+                + rew_spin_lin
+                + rew_gait
+                + 2.5 * rew_upright * (0.25 + 0.75 * spin_gate)
+                + rew_z
+                + 0.9 * rew_head_calm
+                + pen_xy
+                + pen_rate * 1.1
+                + pen_vel
+                + pen_ang_xy * 1.4
+                + pen_impact
+            )
+            primary_metric = vyaw
+
+        elif self.skill == "waddle_dance":
+            # Full-body celebration waddle dance (strictly non-static):
+            # - Pays a crisp touchdown bonus ONLY when a lifted foot (>= 0.08s in air) lands back down.
+            # - Requires active hip-roll sway (|ang_vel_b[:, 0]|) and alternating leg motion so holding
+            #   any static pose earns near zero.
+            # - Keeps neck upright and head bouncing cheerfully instead of staring at the floor.
+            just_landed_l = left_on & (prev_air[:, 0] >= 0.08)
+            just_landed_r = right_on & (prev_air[:, 1] >= 0.08)
+            rew_touchdown = (
+                32.0 * just_landed_l.float() * torch.clamp(prev_air[:, 0], 0.0, 0.28)
+                + 32.0 * just_landed_r.float() * torch.clamp(prev_air[:, 1], 0.0, 0.28)
+            )
+            single_swing = (left_on ^ right_on).float()
+            swing_z = torch.maximum(fz_l, fz_r)
+            leg_vel = torch.abs(dq[:, 2]) + torch.abs(dq[:, 3]) + torch.abs(dq[:, 11]) + torch.abs(dq[:, 12])
+            roll_sway = torch.abs(ang_vel_b[:, 0])
+            head_bob = torch.abs(dq[:, 6]) + torch.abs(dq[:, 8])
+            active_gate = torch.clamp(leg_vel / 3.0 + roll_sway / 0.8, 0.0, 1.0)
+            rew_march = 2.4 * single_swing * torch.clamp(swing_z / 0.028, 0.0, 1.0) * active_gate
+            rew_sway = 2.8 * torch.clamp(roll_sway, 0.0, 2.0) + 1.4 * torch.clamp(head_bob, 0.0, 3.0)
+            pen_static_lift = -9.0 * (
+                torch.clamp(self.air_time[:, 0] - 0.30, min=0.0)
+                + torch.clamp(self.air_time[:, 1] - 0.30, min=0.0)
+            )
+            rew_z = 1.4 * torch.exp(-((trunk_z - 0.116) ** 2) / 0.0009)
+            rew_neck_up = 1.2 * torch.exp(-(q_rel[:, 5] ** 2) / 0.06)
+            pen_head_limit = -2.2 * torch.clamp(torch.abs(q_rel[:, 5]) - 0.25, min=0.0) ** 2 - 2.0 * torch.clamp(torch.abs(q_rel[:, 6]) - 0.40, min=0.0) ** 2
+            pen_drift = -2.6 * (pos_xy ** 2).sum(dim=-1) - 2.4 * (lin_vel_b[:, :2] ** 2).sum(dim=-1) - 1.8 * (ang_vel_b[:, 2] ** 2)
+            rew = (
+                rew_touchdown
+                + rew_march
+                + rew_sway
+                + 2.4 * rew_upright * (0.15 + 0.85 * active_gate)
+                + rew_z
+                + rew_neck_up
+                + pen_static_lift
+                + pen_head_limit
+                + pen_drift
+                + pen_rate * 0.85
+                + pen_vel * 0.35
+                + pen_impact
+            )
+            primary_metric = rew_touchdown + roll_sway
+
+        else:  # sneak
+            # Low-crouch stealth waddle: trunk_z ~ 0.088 m (30 mm lower than normal stand),
+            # head craned forward keeping beak level, smooth low-speed forward tracking.
+            cmd_vx = self.twist_cmd[:, 0]
+            cmd_vyaw = self.twist_cmd[:, 2]
+            moving = cmd_vx > 0.04
+            vx = lin_vel_b[:, 0]
+            vy = lin_vel_b[:, 1]
+            vyaw = ang_vel_b[:, 2]
+
+            crouch_gate = torch.exp(-((trunk_z - 0.088) ** 2) / 0.00045)
+            rew_crouch = 4.0 * crouch_gate
+            rew_track_vx = torch.where(
+                moving,
+                3.6 * torch.exp(-((vx - cmd_vx) ** 2) / 0.025) * (0.25 + 0.75 * crouch_gate),
+                1.8 * torch.exp(-(vx ** 2 + vy ** 2) / 0.015) * crouch_gate,
+            )
+            rew_track_yaw = 1.6 * torch.exp(-((vyaw - cmd_vyaw) ** 2) / 0.14)
+            single_swing = (left_on ^ right_on).float()
+            swing_z = torch.maximum(fz_l, fz_r)
+            rew_gait = torch.where(
+                moving,
+                1.5 * single_swing * torch.clamp(swing_z / 0.018, 0.0, 1.0),
+                1.0 * (left_on & right_on).float(),
+            )
+            # Neck pitches slightly forward (+0.25) and head counters (-0.25) so beak peers forward level
+            rew_sneak_head = (
+                1.5
+                * torch.exp(-((q_rel[:, 5] - 0.25) ** 2 + (q_rel[:, 6] + 0.25) ** 2) / 0.12)
+                * torch.exp(-(q_rel[:, 7] ** 2 + q_rel[:, 8] ** 2) / 0.08)
+            )
+            pen_lat = -1.6 * (vy ** 2) - 0.8 * (vz ** 2)
+            rew = (
+                rew_crouch
+                + rew_track_vx
+                + rew_track_yaw
+                + rew_gait
+                + rew_sneak_head
+                + 2.2 * rew_upright
+                + pen_lat
+                + pen_rate * 1.2
+                + pen_vel
+                + pen_ang_xy * 1.2
+                + pen_impact
+            )
+            primary_metric = crouch_gate
+
+        fell = (tilt_rad > self.fall_tilt_rad) | (trunk_z < self.fall_trunk_z)
         # Terminal fall penalty is NOT scaled by CTRL_DT so falling always outweighs short-term reward farming
         rew = rew * CTRL_DT - 4.0 * fell.float()
 
@@ -590,7 +791,7 @@ class WarpCustomSkillEnv:
             self.env.sim.forward()
             self.env.sim.sense()
             fresh_obs = self.env.observation_manager.compute(update_history=False)
-            self.proprio_48[done_ids] = fresh_obs["actor"][done_ids, :48]
+            self.proprio_48[done_ids] = self._extract_proprio_48(fresh_obs["actor"])[done_ids]
             self._sample_commands(done_ids)
             self.prev_act[done_ids] = 0.0
             self.prev_vz[done_ids] = 0.0
@@ -624,7 +825,7 @@ def main() -> None:
 
     env = WarpCustomSkillEnv(skill=skill, num_envs=num_envs, device="cuda:0")
     use_warm = bool(warm_onnx and Path(warm_onnx).exists())
-    warm_log_std = -1.05 if skill in ("hop", "nod_dance") else -1.35
+    warm_log_std = -1.05 if skill in ("hop", "nod_dance", "spin", "waddle_dance", "sneak") else -1.35
     ac = SkillActorCritic(log_std_init=warm_log_std if use_warm else -0.8).to(env.dev)
     if use_warm:
         load_warm_start_onnx(ac.actor, Path(warm_onnx), env.dev)

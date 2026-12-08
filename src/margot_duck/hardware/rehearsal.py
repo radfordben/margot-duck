@@ -107,6 +107,35 @@ def _validate_s0_onnx(onnx_path: Path) -> tuple[bool, float, list[str]]:
         return False, 0.0, [f"S0 ONNX load failed: {exc}"]
 
 
+def _validate_tof_nav_onnx(onnx_path: Path) -> tuple[bool, float, list[str]]:
+    """Validate 73D -> 3D VL53L5CX ToF obstacle navigator ONNX contract and 10 Hz latency."""
+    errors: list[str] = []
+    if not onnx_path.exists():
+        return False, 0.0, [f"Missing ONNX file: {onnx_path}"]
+    try:
+        sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+        inp = sess.get_inputs()[0]
+        out = sess.get_outputs()[0]
+        if inp.shape[-1] != 73:
+            errors.append(f"Expected 73D ToF nav input, got {inp.shape}")
+        if out.shape[-1] != 3:
+            errors.append(f"Expected 3D twist action output, got {out.shape}")
+        dummy = np.zeros((1, 73), dtype=np.float32)
+        times_ms: list[float] = []
+        for _ in range(20):
+            t0 = time.perf_counter()
+            y = sess.run(None, {inp.name: dummy})[0]
+            times_ms.append((time.perf_counter() - t0) * 1000.0)
+        if not np.all(np.isfinite(y)):
+            errors.append("Non-finite ToF nav ONNX output on zero input")
+        p95 = float(np.percentile(times_ms, 95))
+        if p95 >= 20.0:
+            errors.append(f"ToF nav p95 latency {p95:.2f} ms exceeds 20 ms budget")
+        return not errors, round(p95, 3), errors
+    except Exception as exc:
+        return False, 0.0, [f"ToF nav ONNX load failed: {exc}"]
+
+
 def _start_ephemeral_robotd_harness(sock_path: Path, skills: list[str]) -> tuple[socket.socket, threading.Event]:
     """Start a compliant Unix-socket JSON-RPC `robotd` / `duck-sim` rehearsal server."""
     if sock_path.exists():
@@ -269,8 +298,10 @@ def rehearse_bundle_catalog(
             manifest_path = bdir / "manifest.json"
             std_onnx = bdir / "policy.onnx"
             s0_onnx = bdir / "s0_student.onnx"
+            nav_onnx = bdir / "tof_nav.onnx"
             is_s0 = s0_onnx.exists() and not std_onnx.exists()
-            onnx_path = s0_onnx if is_s0 else std_onnx
+            is_tof_nav = nav_onnx.exists() and not std_onnx.exists() and not is_s0
+            onnx_path = s0_onnx if is_s0 else (nav_onnx if is_tof_nav else std_onnx)
             if not onnx_path.exists():
                 continue
 
@@ -280,19 +311,32 @@ def rehearse_bundle_catalog(
             if manifest_path.exists():
                 try:
                     manifest = json.loads(manifest_path.read_text())
-                    manifest_ok = int(manifest.get("schema_version", 0)) == 2 or is_s0
+                    manifest_ok = int(manifest.get("schema_version", 0)) == 2 or is_s0 or is_tof_nav
                 except Exception as exc:
                     issues.append(f"Corrupt manifest.json: {exc}")
-            elif not is_s0:
+            elif not (is_s0 or is_tof_nav):
                 issues.append("Missing Schema-2 manifest.json")
             else:
-                manifest_ok = True  # S0 student uses dedicated 119D runtime
+                manifest_ok = True  # S0 / ToF nav use dedicated high-level runtime
 
             if is_s0:
                 onnx_ok, p95_ms, onnx_errs = _validate_s0_onnx(onnx_path)
                 contract = "119D->10D (S0)"
                 slot = "s0"
                 kind = "perpetual"
+                verdict = "PASS" if onnx_ok else "FAIL"
+                eval_path = bdir / "eval_report.json"
+                if eval_path.exists():
+                    try:
+                        ev = json.loads(eval_path.read_text())
+                        verdict = str(ev.get("verdict", verdict))
+                    except Exception:
+                        pass
+            elif is_tof_nav:
+                onnx_ok, p95_ms, onnx_errs = _validate_tof_nav_onnx(onnx_path)
+                contract = "73D->3D (ToF Nav)"
+                slot = "tof_nav"
+                kind = "navigator"
                 verdict = "PASS" if onnx_ok else "FAIL"
                 eval_path = bdir / "eval_report.json"
                 if eval_path.exists():
@@ -318,7 +362,7 @@ def rehearse_bundle_catalog(
                 issues.append(f"BAM M6 eval verdict is {verdict} (not hardware-ready)")
 
             ready_hw = bool(onnx_ok and manifest_ok and verdict == "PASS")
-            ready_hf = bool(onnx_ok and manifest_ok and verdict == "PASS" and not is_s0)
+            ready_hf = bool(onnx_ok and manifest_ok and verdict == "PASS" and not is_s0 and not is_tof_nav)
 
             hf_cmd = ""
             hw_cmd = ""
@@ -342,7 +386,7 @@ def rehearse_bundle_catalog(
                     f"--description {json.dumps(str(manifest.get('description', bdir.name)))} "
                     f"--repo {hf_user}/microduck-{bdir.name} --push --public"
                 )
-            if ready_hw and not is_s0:
+            if ready_hw and not is_s0 and not is_tof_nav:
                 dry = deploy_policy_ssh(onnx_path, host, slot=slot, dry_run=True)
                 hw_cmd = (
                     f"uv run margot deploy {onnx_path.relative_to(REPO_ROOT)} "

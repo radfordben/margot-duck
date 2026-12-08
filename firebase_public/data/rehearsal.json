@@ -1,7 +1,7 @@
 {
-  "generated_at": "2026-12-03T05:04:50.824290+00:00",
-  "passing_bundles": 10,
-  "total_bundles": 11,
+  "generated_at": "2026-12-08T17:24:43.803889+00:00",
+  "passing_bundles": 15,
+  "total_bundles": 16,
   "socket_passed": true,
   "socket_checks": 12,
   "bundles": [
@@ -31,6 +31,15 @@
       "hf_publish_cmd": "uv run margot publish policies/custom/hop-colab/policy.onnx --name hop-colab --kind episodic --duration 5.0 --preview /home/antigravity/radfordben/margot-duck/policies/custom/hop-colab/media/preview.mp4 --description \"Colab T4 warm-started upright two-foot hop (BAM M6 + +-1 deg backlash, 140 iters / 6.88M steps; 24 hops to 26.3 mm clearance in 5s, upright neck, peak |az| 75.0 m/s^2, BAM M6 PASS; note latency_0ms fell at 1.74s).\" --repo radfordben/microduck-hop-colab --push --public",
       "deploy_cmd": "uv run margot deploy policies/custom/hop-colab/policy.onnx --host microduck.local --slot walk",
       "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset walk'"
+    },
+    {
+      "name": "kick-left-colab",
+      "verdict": "PASS",
+      "contract": "61D->14D",
+      "hardware_ready": true,
+      "hf_publish_cmd": "uv run margot publish policies/custom/kick-left-colab/policy.onnx --name kick-left-colab --kind episodic --duration 2.5 --preview /home/antigravity/radfordben/margot-duck/policies/custom/kick-left-colab/media/preview.mp4 --description \"Exact sagittal symmetry mirror of 98.3M-step Colab T4 ball-kick policy (left foot swings +94 mm forward while right foot plants; 9/9 BAM M6 PASS, 3.81e-6 L/R parity).\" --repo radfordben/microduck-kick-left-colab --push --public",
+      "deploy_cmd": "uv run margot deploy policies/custom/kick-left-colab/policy.onnx --host microduck.local --slot kick_left",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset kick_left'"
     },
     {
       "name": "kick-right-colab",
@@ -87,6 +96,24 @@
       "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset sitstand'"
     },
     {
+      "name": "sneak-colab",
+      "verdict": "PASS",
+      "contract": "61D->14D",
+      "hardware_ready": true,
+      "hf_publish_cmd": "uv run margot publish policies/custom/sneak-colab/policy.onnx --name sneak-colab --kind perpetual --slot walk --preview /home/antigravity/radfordben/margot-duck/policies/custom/sneak-colab/media/preview.mp4 --description \"Colab T4 warm-started low-crouch stealth duck posture & creep (BAM M6 + +-1 deg backlash, 105 iters / 5.16M steps; drops 36 mm to z=0.082m with level head, 0.57 Nm peak torque, 23.7 m/s^2 max |az|, 9/9 BAM M6 PASS).\" --repo radfordben/microduck-sneak-colab --push --public",
+      "deploy_cmd": "uv run margot deploy policies/custom/sneak-colab/policy.onnx --host microduck.local --slot walk",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset walk'"
+    },
+    {
+      "name": "spin-colab",
+      "verdict": "PASS",
+      "contract": "61D->14D",
+      "hardware_ready": true,
+      "hf_publish_cmd": "uv run margot publish policies/custom/spin-colab/policy.onnx --name spin-colab --kind episodic --duration 4.5 --preview /home/antigravity/radfordben/margot-duck/policies/custom/spin-colab/media/preview.mp4 --description \"Colab T4 warm-started 360-deg CCW in-place pirouette (BAM M6 + +-1 deg backlash, 105 iters / 5.16M steps; 346 deg in 4.0s at 1.51 rad/s, 7.8 deg max tilt, 9/9 BAM M6 PASS).\" --repo radfordben/microduck-spin-colab --push --public",
+      "deploy_cmd": "uv run margot deploy policies/custom/spin-colab/policy.onnx --host microduck.local --slot walk",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset walk'"
+    },
+    {
       "name": "sprint-colab",
       "verdict": "PASS",
       "contract": "61D->14D",
@@ -96,12 +123,30 @@
       "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset walk'"
     },
     {
+      "name": "tof-nav-colab",
+      "verdict": "PASS",
+      "contract": "73D->3D (ToF Nav)",
+      "hardware_ready": true,
+      "hf_publish_cmd": "",
+      "deploy_cmd": "",
+      "rollback_cmd": ""
+    },
+    {
       "name": "velstand-colab",
       "verdict": "PASS",
       "contract": "61D->14D",
       "hardware_ready": true,
       "hf_publish_cmd": "uv run margot publish policies/custom/velstand-colab/policy.onnx --name velstand-colab --kind perpetual --slot walk --preview /home/antigravity/radfordben/margot-duck/policies/custom/velstand-colab/media/preview.mp4 --description \"Colab L4 GPU-trained MicroDuck velstand policy (Mjlab-VelStand-Rough-Backlash-MicroDuck, 1000 iters / 49.15M steps, walk + quiet stand + yaw + fall recovery).\" --repo radfordben/microduck-velstand-colab --push --public",
       "deploy_cmd": "uv run margot deploy policies/custom/velstand-colab/policy.onnx --host microduck.local --slot walk",
+      "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset walk'"
+    },
+    {
+      "name": "waddle-dance-colab",
+      "verdict": "PASS",
+      "contract": "61D->14D",
+      "hardware_ready": true,
+      "hf_publish_cmd": "uv run margot publish policies/custom/waddle-dance-colab/policy.onnx --name waddle-dance-colab --kind episodic --duration 5.0 --preview /home/antigravity/radfordben/margot-duck/policies/custom/waddle-dance-colab/media/preview.mp4 --description \"Colab T4 warm-started full-body celebration waddle dance (BAM M6 + +-1 deg backlash, 105 iters / 5.16M steps; alternating left-right foot taps with hip-roll sway and head roll, 35.5 m/s^2 max |az|, 9/9 BAM M6 PASS).\" --repo radfordben/microduck-waddle-dance-colab --push --public",
+      "deploy_cmd": "uv run margot deploy policies/custom/waddle-dance-colab/policy.onnx --host microduck.local --slot walk",
       "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset walk'"
     }
   ]

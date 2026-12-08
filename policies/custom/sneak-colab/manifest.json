@@ -1,0 +1,40 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "name": "sneak-colab",
+  "kind": "perpetual",
+  "entry_pose": "standing",
+  "description": "Colab T4 warm-started low-crouch stealth duck posture & creep (BAM M6 + +-1 deg backlash, 105 iters / 5.16M steps; drops 36 mm to z=0.082m with level head, 0.57 Nm peak torque, 23.7 m/s^2 max |az|, 9/9 BAM M6 PASS).",
+  "command": {
+    "encoding": "constant",
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "velocity [vx, vy, vyaw] (zeros if unused)",
+    "head": "4D neck/head deltas in rad (zeros if unused)",
+    "body": "6D body pose deltas (zeros if unused)"
+  },
+  "slot": "walk",
+  "training": {
+    "exported": "2026-12-08T17:14:36Z",
+    "source_file": "policy.onnx"
+  },
+  "eval": {
+    "verdict": "PASS",
+    "survival_rate": 1.0,
+    "mean_vel_rmse": 0.2226,
+    "max_torque_nm": 0.5724,
+    "max_impact_az": 23.7,
+    "p95_inference_ms": 0.15
+  }
+}

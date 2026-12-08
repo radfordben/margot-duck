@@ -51,6 +51,11 @@ EMOTION_NAMES: tuple[str, ...] = tuple(spec.name for spec in EMOTION_SPECS)
 # Ordered list so the most expressive skills appear first in the UI.
 PREFERRED_SKILL_ORDER = (
     "s0-colab",
+    "spin-colab",
+    "waddle-dance-colab",
+    "sneak-colab",
+    "kick-left-colab",
+    "kick-right-colab",
     "bow-colab",
     "nod-dance-colab",
     "hop-colab",
@@ -58,7 +63,6 @@ PREFERRED_SKILL_ORDER = (
     "one-leg-colab",
     "velstand-colab",
     "sit-stand-colab",
-    "kick-right-colab",
     "ground-pick-colab",
     "roulade-colab",
 )

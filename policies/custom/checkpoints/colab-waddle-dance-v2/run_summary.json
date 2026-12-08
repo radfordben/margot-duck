@@ -1,0 +1,28 @@
+{
+  "run_name": "colab-waddle-dance-v2",
+  "skill": "waddle_dance",
+  "task_id": "MargotWarp-waddle_dance-Backlash-MicroDuck",
+  "num_envs": 2048,
+  "max_iterations": 105,
+  "total_steps": 5160960,
+  "use_symmetry": true,
+  "wall_seconds": 503.5,
+  "onnx_parity_err": 4.76837158203125e-07,
+  "final_metrics": {
+    "iteration": 104,
+    "step": 5160960,
+    "skill": "waddle_dance",
+    "ep_rew_mean": 57.363,
+    "primary_metric": 1.818,
+    "fall_rate": 0.00047,
+    "mean_tilt_deg": 7.22,
+    "mean_vx": 0.01,
+    "right_lift_mm": 5.69,
+    "policy_std": 0.3477,
+    "value_loss": 1.89312,
+    "surrogate_loss": 0.04543,
+    "steps_per_sec": 10250.7,
+    "wall_s": 503.5
+  },
+  "checkpoint": "model_104.pt"
+}

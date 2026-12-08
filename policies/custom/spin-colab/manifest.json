@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "name": "spin-colab",
+  "kind": "episodic",
+  "entry_pose": "standing",
+  "description": "Colab T4 warm-started 360-deg CCW in-place pirouette (BAM M6 + +-1 deg backlash, 105 iters / 5.16M steps; 346 deg in 4.0s at 1.51 rad/s, 7.8 deg max tilt, 9/9 BAM M6 PASS).",
+  "command": {
+    "encoding": "constant",
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "velocity [vx, vy, vyaw] (zeros if unused)",
+    "head": "4D neck/head deltas in rad (zeros if unused)",
+    "body": "6D body pose deltas (zeros if unused)"
+  },
+  "duration_s": 4.5,
+  "chain": false,
+  "slot": "walk",
+  "training": {
+    "exported": "2026-12-08T16:54:56Z",
+    "source_file": "policy.onnx"
+  },
+  "eval": {
+    "verdict": "PASS",
+    "survival_rate": 1.0,
+    "mean_vel_rmse": 1.7113,
+    "max_torque_nm": 0.6405,
+    "max_impact_az": 50.23,
+    "p95_inference_ms": 0.449
+  }
+}

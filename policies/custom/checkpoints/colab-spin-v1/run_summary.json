@@ -1,0 +1,28 @@
+{
+  "run_name": "colab-spin-v1",
+  "skill": "spin",
+  "task_id": "MargotWarp-spin-Backlash-MicroDuck",
+  "num_envs": 2048,
+  "max_iterations": 105,
+  "total_steps": 5160960,
+  "use_symmetry": false,
+  "wall_seconds": 490.2,
+  "onnx_parity_err": 9.5367431640625e-07,
+  "final_metrics": {
+    "iteration": 104,
+    "step": 5160960,
+    "skill": "spin",
+    "ep_rew_mean": 66.347,
+    "primary_metric": 3.1004,
+    "fall_rate": 0.00022,
+    "mean_tilt_deg": 5.58,
+    "mean_vx": 0.002,
+    "right_lift_mm": 4.09,
+    "policy_std": 0.3457,
+    "value_loss": 1.50113,
+    "surrogate_loss": -0.00142,
+    "steps_per_sec": 10530.5,
+    "wall_s": 490.1
+  },
+  "checkpoint": "model_104.pt"
+}

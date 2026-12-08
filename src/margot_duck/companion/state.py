@@ -91,6 +91,7 @@ class PerceptionFrame:
     target_xy: tuple[float, float] | None = None
     target_distance_m: float | None = None
     target_bearing_rad: float | None = None
+    tof_flat: tuple[float, ...] | None = None
 
     @classmethod
     def from_sim_telemetry(
@@ -107,6 +108,7 @@ class PerceptionFrame:
     ) -> PerceptionFrame:
         nearest = 4.0
         clear_side: Literal["center", "left", "right"] = "center"
+        tof_flat: tuple[float, ...] | None = None
         if tof_grid is not None:
             arr = np.asarray(tof_grid, dtype=np.float32)
             if arr.shape == (8, 8):
@@ -118,6 +120,7 @@ class PerceptionFrame:
                 nearest = center_d
                 if center_d < 0.45:
                     clear_side = "left" if left_d >= right_d else "right"
+                tof_flat = tuple(float(v) for v in arr.reshape(-1))
 
         dist_m: float | None = None
         bearing_rad: float | None = None
@@ -144,6 +147,7 @@ class PerceptionFrame:
             target_xy=target_xy,
             target_distance_m=round(dist_m, 3) if dist_m is not None else None,
             target_bearing_rad=round(bearing_rad, 3) if bearing_rad is not None else None,
+            tof_flat=tof_flat,
         )
 
 

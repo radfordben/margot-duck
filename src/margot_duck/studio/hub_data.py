@@ -130,6 +130,7 @@ def build_policy_catalog(repo_root: Path | None = None) -> list[dict[str, Any]]:
             s0_eval = _read_json(bundle_dir / "s0_eval_report.json")
             run_summary = _read_json(bundle_dir / "run_summary.json")
             is_s0 = onnx_file.name == "s0_student.onnx" or s0_eval is not None
+            is_tof_nav = onnx_file.name == "tof_nav.onnx"
 
             preview_mp4 = (
                 f"/api/media/policy/{bundle_dir.name}/preview.mp4"
@@ -143,16 +144,24 @@ def build_policy_catalog(repo_root: Path | None = None) -> list[dict[str, Any]]:
                 lines = [ln.strip() for ln in readme.read_text(encoding="utf-8").splitlines() if ln.strip()]
                 readme_excerpt = " ".join(lines[:4])[:280]
 
-            slot = (manifest or {}).get("slot") or ("s0_unified" if is_s0 else "walk")
-            kind = (manifest or {}).get("kind") or ("unified_s0" if is_s0 else "perpetual")
-            obs_dim = 119 if is_s0 else int((manifest or {}).get("obs_len", 61))
-            act_dim = 10 if is_s0 else int((manifest or {}).get("action_len", 14))
+            slot = (manifest or {}).get("slot") or (
+                "s0_unified" if is_s0 else ("tof_nav" if is_tof_nav else "walk")
+            )
+            kind = (manifest or {}).get("kind") or (
+                "unified_s0" if is_s0 else ("navigator" if is_tof_nav else "perpetual")
+            )
+            obs_dim = 119 if is_s0 else (73 if is_tof_nav else int((manifest or {}).get("obs_len", 61)))
+            act_dim = 10 if is_s0 else (3 if is_tof_nav else int((manifest or {}).get("action_len", 14)))
             description = (
                 (manifest or {}).get("description")
                 or (
                     "Unified Margot S0 walking + 21-emotion student (119 -> 10 legs; head & beak follow 50 Hz reference player)."
                     if is_s0
-                    else readme_excerpt
+                    else (
+                        "Learned 10 Hz VL53L5CX 8x8 ToF obstacle-avoidance navigator (73D -> 3D twist) steering velstand-colab / s0-colab."
+                        if is_tof_nav
+                        else readme_excerpt
+                    )
                 )
             )
 

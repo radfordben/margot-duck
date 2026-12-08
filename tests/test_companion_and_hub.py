@@ -207,13 +207,61 @@ def test_llm_director_runtime_config_and_new_trick_patterns() -> None:
     assert cfg3["enabled"] is False
     assert cfg3["has_api_key"] is False
 
-    # Bow and nod-dance patterns route cleanly when available
+    # Bow, nod-dance, spin, waddle-dance, sneak, and kick-left patterns route cleanly when available
     p = PerceptionFrame(sim_time=1.0)
     v = CompanionVitals()
-    bow_dir = d.decide_utterance("Take a polite bow!", p, v, ["bow-colab", "nod-dance-colab"])
-    assert bow_dir.trick == "bow-colab"
-    dance_dir = d.decide_utterance("Do a nod dance!", p, v, ["bow-colab", "nod-dance-colab"])
-    assert dance_dir.trick == "nod-dance-colab"
+    tricks = [
+        "bow-colab",
+        "nod-dance-colab",
+        "spin-colab",
+        "waddle-dance-colab",
+        "sneak-colab",
+        "kick-left-colab",
+        "kick-right-colab",
+    ]
+    assert d.decide_utterance("Take a polite bow!", p, v, tricks).trick == "bow-colab"
+    assert d.decide_utterance("Do a nod dance!", p, v, tricks).trick == "nod-dance-colab"
+    assert d.decide_utterance("Spin 360!", p, v, tricks).trick == "spin-colab"
+    assert d.decide_utterance("Do a waddle dance!", p, v, tricks).trick == "waddle-dance-colab"
+    assert d.decide_utterance("Sneak forward!", p, v, tricks).trick == "sneak-colab"
+    assert d.decide_utterance("Kick left!", p, v, tricks).trick == "kick-left-colab"
+    assert d.decide_utterance("Kick the ball!", p, v, tricks).trick == "kick-right-colab"
+
+
+def test_learned_tof_navigator_and_director_routing() -> None:
+    import numpy as np
+
+    from margot_duck.companion.brain import RuleBasedDirector
+    from margot_duck.companion.tof_nav import DEFAULT_TOF_NAV_ONNX, LearnedToFNavigator
+
+    assert DEFAULT_TOF_NAV_ONNX.exists(), "Expected trained policies/custom/tof-nav-colab/tof_nav.onnx"
+    nav = LearnedToFNavigator(DEFAULT_TOF_NAV_ONNX)
+
+    # Clear corridor with target ahead should command positive forward motion within safe envelope
+    tof_clear = np.full((8, 8), 3.5, dtype=np.float32)
+    p_clear = PerceptionFrame.from_sim_telemetry(
+        sim_time=1.0,
+        trunk_z=0.12,
+        tilt_deg=1.0,
+        lin_vel_body=(0.0, 0.0, 0.0),
+        duck_pos_xy=(0.0, 0.0),
+        duck_yaw_rad=0.0,
+        tof_grid=tof_clear,
+        target_xy=(2.0, 0.0),
+    )
+    assert p_clear.tof_flat is not None and len(p_clear.tof_flat) == 64
+    twist = nav.compute_twist(p_clear)
+    assert all(np.isfinite(twist))
+    assert -0.45 <= twist[0] <= 0.45
+    assert -0.35 <= twist[1] <= 0.35
+    assert -1.2 <= twist[2] <= 1.2
+
+    director = RuleBasedDirector(use_learned_tof_nav=True)
+    assert director.has_learned_tof_nav is True
+    directive = director.decide_autonomous(p_clear, CompanionVitals())
+    assert directive.goal in ("follow_target", "avoid_obstacle")
+    assert "Learned ToF nav" in directive.reason
+    assert directive.twist is not None
 
 
 @pytest.mark.upstream

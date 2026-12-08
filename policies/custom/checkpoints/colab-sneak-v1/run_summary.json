@@ -1,0 +1,28 @@
+{
+  "run_name": "colab-sneak-v1",
+  "skill": "sneak",
+  "task_id": "MargotWarp-sneak-Backlash-MicroDuck",
+  "num_envs": 2048,
+  "max_iterations": 105,
+  "total_steps": 5160960,
+  "use_symmetry": true,
+  "wall_seconds": 503.9,
+  "onnx_parity_err": 4.76837158203125e-07,
+  "final_metrics": {
+    "iteration": 104,
+    "step": 5160960,
+    "skill": "sneak",
+    "ep_rew_mean": 63.864,
+    "primary_metric": 0.939,
+    "fall_rate": 0.00049,
+    "mean_tilt_deg": 6.88,
+    "mean_vx": 0.061,
+    "right_lift_mm": 1.89,
+    "policy_std": 0.3501,
+    "value_loss": 0.9682,
+    "surrogate_loss": 0.04027,
+    "steps_per_sec": 10242.2,
+    "wall_s": 503.9
+  },
+  "checkpoint": "model_104.pt"
+}

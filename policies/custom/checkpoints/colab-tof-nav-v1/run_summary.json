@@ -1,0 +1,10 @@
+{
+  "run_name": "colab-tof-nav-v1",
+  "task": "Margot-ToF-ObstacleNav-73D",
+  "obs_dim": 73,
+  "action_dim": 3,
+  "total_steps": 20971520,
+  "wall_seconds": 144.8,
+  "ort_parity_err": 1.7881393432617188e-07,
+  "onnx_bytes": 210556
+}

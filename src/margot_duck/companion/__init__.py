@@ -20,6 +20,13 @@ from margot_duck.companion.state import (
     QuackStyle,
     clamp_twist,
 )
+from margot_duck.companion.tof_nav import (
+    DEFAULT_TOF_NAV_ONNX,
+    LearnedToFNavigator,
+    ToFNavEvalSummary,
+    evaluate_tof_navigator,
+    render_tof_nav_rollout,
+)
 
 __all__ = [
     "CompanionAgent",
@@ -27,13 +34,18 @@ __all__ = [
     "CompanionDirector",
     "CompanionDispatcher",
     "CompanionVitals",
+    "DEFAULT_TOF_NAV_ONNX",
     "EMOTION_SYNONYMS",
     "LLMDirector",
+    "LearnedToFNavigator",
     "PerceptionFrame",
     "QuackStyle",
     "RobotdDispatcher",
     "RuleBasedDirector",
     "TRICK_PATTERNS",
+    "ToFNavEvalSummary",
     "clamp_twist",
+    "evaluate_tof_navigator",
+    "render_tof_nav_rollout",
     "run_robotd_companion_loop",
 ]

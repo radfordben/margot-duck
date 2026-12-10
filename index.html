@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>MargotDuck Skill Showcase | Firebase Portal</title>
+  <meta name="description" content="Public MargotDuck MicroDuck RL skill gallery, BAM M6 safety scorecards, Colab training curves, and optional Firebase owner workspace." />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">M</span>
+      <div>
+        <h1>MargotDuck Skill Showcase</h1>
+        <p class="subtitle">Pollen Robotics MicroDuck · BAM M6 + ±1° Backlash · 50 Hz ONNX</p>
+      </div>
+    </div>
+    <div class="auth-bar">
+      <span class="status-pill" id="firebase-status">Static Showcase Mode</span>
+      <button type="button" class="btn btn-primary" id="btn-auth" hidden>Sign in with Google</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="kpi-strip" aria-label="Fleet summary">
+      <div class="kpi-card">
+        <span class="kpi-label">Acquired Skills</span>
+        <strong class="kpi-value" id="kpi-skills">-</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Hardware Ready</span>
+        <strong class="kpi-value" id="kpi-ready">-</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Training Runs</span>
+        <strong class="kpi-value" id="kpi-runs">-</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">RPC Rehearsal</span>
+        <strong class="kpi-value" id="kpi-rpc">-</strong>
+      </div>
+    </section>
+
+    <nav class="tab-bar" role="tablist" aria-label="Portal sections">
+      <button type="button" class="tab-btn active" role="tab" id="tab-skills" aria-selected="true" aria-controls="panel-skills">Skill Gallery</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-curves" aria-selected="false" aria-controls="panel-curves" tabindex="-1">Training Curves</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-fleet" aria-selected="false" aria-controls="panel-fleet" tabindex="-1">Fleet &amp; Deploy</button>
+    </nav>
+
+    <section id="panel-skills" role="tabpanel" aria-labelledby="tab-skills">
+      <div class="toolbar">
+        <div class="filter-group" role="group" aria-label="Filter skills">
+          <button type="button" class="btn btn-sm active" data-filter="all" aria-pressed="true">All Skills</button>
+          <button type="button" class="btn btn-sm" data-filter="pass" aria-pressed="false">PASS Only</button>
+          <button type="button" class="btn btn-sm" data-filter="s0" aria-pressed="false">S0 21-Emotion</button>
+        </div>
+        <span class="hint">Videos auto-play on scroll. Click any card for BAM M6 scenario breakdown or owner Firestore notes.</span>
+      </div>
+      <div class="skill-grid" id="skill-grid"></div>
+    </section>
+
+    <section id="panel-curves" role="tabpanel" aria-labelledby="tab-curves" hidden>
+      <div class="panel-card">
+        <div class="panel-head">
+          <h2>Colab GPU Training Curves</h2>
+          <div class="curve-controls">
+            <label for="sel-run" class="sr-only">Select training run</label>
+            <select id="sel-run"></select>
+            <label for="sel-metric" class="sr-only">Select metric</label>
+            <select id="sel-metric">
+              <option value="ep_rew_mean">Episode Reward</option>
+              <option value="primary_metric">Skill Primary Metric</option>
+              <option value="vel_xy_error">Velocity XY Error</option>
+              <option value="bc_loss">DAgger BC Loss</option>
+              <option value="policy_std">Policy Action Std</option>
+              <option value="steps_per_sec">Throughput (SPS)</option>
+            </select>
+          </div>
+        </div>
+        <div class="chart-box">
+          <svg id="curve-svg" viewBox="0 0 900 260" preserveAspectRatio="none" role="img" aria-label="Training learning curve"></svg>
+        </div>
+        <p class="mono-note" id="curve-summary">Select a run to inspect metrics.</p>
+      </div>
+    </section>
+
+    <section id="panel-fleet" role="tabpanel" aria-labelledby="tab-fleet" hidden>
+      <div class="panel-card">
+        <div class="panel-head">
+          <h2>Hardware &amp; Hugging Face Publish Readiness</h2>
+          <span class="hint">Verified by <code>uv run margot duck rehearse</code></span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="fleet-table">
+            <thead>
+              <tr>
+                <th scope="col">Bundle</th>
+                <th scope="col">Contract</th>
+                <th scope="col">BAM M6</th>
+                <th scope="col">Hardware</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="skill-dialog" closedby="any" aria-labelledby="dialog-title">
+    <div class="dialog-card">
+      <div class="panel-head">
+        <h2 id="dialog-title">Skill Inspector</h2>
+        <form method="dialog">
+          <button type="submit" class="btn btn-sm">Close</button>
+        </form>
+      </div>
+      <div id="dialog-body"></div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

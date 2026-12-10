@@ -348,7 +348,7 @@ function renderFleet() {
 async function initOptionalFirebase() {
   let cfg = null;
   try {
-    const res = await fetch("/firebase-config.json", { cache: "no-store" });
+    const res = await fetch("./firebase-config.json", { cache: "no-store" });
     if (!res.ok) return;
     cfg = await res.json();
     if (!cfg?.apiKey || cfg.apiKey.startsWith("YOUR_")) return;
@@ -460,9 +460,9 @@ function wireNavigation() {
 async function boot() {
   wireNavigation();
   const [catRes, runsRes, rehRes] = await Promise.all([
-    fetch("/data/catalog.json"),
-    fetch("/data/runs.json"),
-    fetch("/data/rehearsal.json"),
+    fetch("./data/catalog.json"),
+    fetch("./data/runs.json"),
+    fetch("./data/rehearsal.json"),
   ]);
   const cat = await catRes.json();
   const runs = await runsRes.json();

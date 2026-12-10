@@ -47,7 +47,7 @@ def build_site(hf_user: str = "radfordben", host: str = "microduck.local") -> di
         if src_mp4.exists():
             dst_mp4 = MEDIA_DIR / f"{name}.mp4"
             shutil.copy2(src_mp4, dst_mp4)
-            rel_video = f"/media/{name}.mp4"
+            rel_video = f"./media/{name}.mp4"
             videos_copied += 1
 
         custom_items.append(

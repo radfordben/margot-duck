@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-08T17:24:43.805220+00:00",
+  "generated_at": "2026-12-10T03:39:46.815998+00:00",
   "skills": [
     {
       "id": "bow-colab",
@@ -11,7 +11,7 @@
       "is_s0": false,
       "size_kb": 774.3,
       "description": "Colab T4 warm-started polite forward bow (BAM M6 + +-1 deg backlash, 110 iters / 5.4M steps; neck +0.57 rad, head +0.48 rad, 0.09 Nm hold, 9/9 BAM M6 PASS).",
-      "preview_mp4": "/media/bow-colab.mp4",
+      "preview_mp4": "./media/bow-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",
@@ -226,7 +226,7 @@
       "is_s0": false,
       "size_kb": 775.4,
       "description": "Colab T4 GPU-trained MicroDuck ground pick (beak scoop) policy (Mjlab-GroundPick-Rough-Backlash-MicroDuck, 2250 iters / 110.6M steps).",
-      "preview_mp4": "/media/ground-pick-colab.mp4",
+      "preview_mp4": "./media/ground-pick-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",
@@ -301,7 +301,7 @@
       "is_s0": false,
       "size_kb": 774.3,
       "description": "Colab T4 warm-started upright two-foot hop (BAM M6 + +-1 deg backlash, 140 iters / 6.88M steps; 24 hops to 26.3 mm clearance in 5s, upright neck, peak |az| 75.0 m/s^2, BAM M6 PASS; note latency_0ms fell at 1.74s).",
-      "preview_mp4": "/media/hop-colab.mp4",
+      "preview_mp4": "./media/hop-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",
@@ -519,7 +519,7 @@
       "is_s0": false,
       "size_kb": 775.4,
       "description": "Exact sagittal symmetry mirror of 98.3M-step Colab T4 ball-kick policy (left foot swings +94 mm forward while right foot plants; 9/9 BAM M6 PASS, 3.81e-6 L/R parity).",
-      "preview_mp4": "/media/kick-left-colab.mp4",
+      "preview_mp4": "./media/kick-left-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",
@@ -736,7 +736,7 @@
       "is_s0": false,
       "size_kb": 775.4,
       "description": "Colab T4 GPU-trained MicroDuck right-foot ball kick policy (Mjlab-BallKick-Flat-Backlash-MicroDuck, 2000 iters / 98.3M steps).",
-      "preview_mp4": "/media/kick-right-colab.mp4",
+      "preview_mp4": "./media/kick-right-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",
@@ -813,7 +813,7 @@
       "is_s0": false,
       "size_kb": 774.3,
       "description": "Colab T4 warm-started rhythmic head-bobbing duck dance (BAM M6 + +-1 deg backlash, 120 iters / 5.9M steps; 12 head-bob cycles in 5s, max tilt 7.2 deg, peak |az| 25.8 m/s^2, 9/9 BAM M6 PASS).",
-      "preview_mp4": "/media/nod-dance-colab.mp4",
+      "preview_mp4": "./media/nod-dance-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",
@@ -1030,7 +1030,7 @@
       "is_s0": false,
       "size_kb": 774.3,
       "description": "Colab T4 warm-started one-leg flamingo balance (BAM M6 + +-1 deg backlash, 140 iters / 6.88M steps; left foot planted 0.2 mm, right foot lifted 21.8 mm mean / 62.8 mm peak, 9/9 BAM M6 PASS).",
-      "preview_mp4": "/media/one-leg-colab.mp4",
+      "preview_mp4": "./media/one-leg-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",
@@ -1247,7 +1247,7 @@
       "is_s0": false,
       "size_kb": 775.4,
       "description": "Colab T4 GPU-trained MicroDuck forward somersault (roulade) policy (Mjlab-Roulade-Flat-MicroDuck, 4000 iters / 196.6M steps).",
-      "preview_mp4": "/media/roulade-colab.mp4",
+      "preview_mp4": "./media/roulade-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "FAIL",
@@ -1325,7 +1325,7 @@
       "is_s0": true,
       "size_kb": 888.9,
       "description": "Unified Margot S0 walking + 21-emotion student (119 -> 10 legs; head & beak follow 50 Hz reference player).",
-      "preview_mp4": "/media/s0-colab.mp4",
+      "preview_mp4": "./media/s0-colab.mp4",
       "eval": {
         "type": "s0",
         "verdict": "PASS",
@@ -1912,7 +1912,7 @@
       "is_s0": false,
       "size_kb": 775.4,
       "description": "Colab L4 GPU-trained MicroDuck sit-and-stand policy (Mjlab-SitStand-Rough-Backlash-MicroDuck, 2750 iters / 135.2M steps).",
-      "preview_mp4": "/media/sit-stand-colab.mp4",
+      "preview_mp4": "./media/sit-stand-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",
@@ -1987,7 +1987,7 @@
       "is_s0": false,
       "size_kb": 774.3,
       "description": "Colab T4 warm-started low-crouch stealth duck posture & creep (BAM M6 + +-1 deg backlash, 105 iters / 5.16M steps; drops 36 mm to z=0.082m with level head, 0.57 Nm peak torque, 23.7 m/s^2 max |az|, 9/9 BAM M6 PASS).",
-      "preview_mp4": "/media/sneak-colab.mp4",
+      "preview_mp4": "./media/sneak-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",
@@ -2202,7 +2202,7 @@
       "is_s0": false,
       "size_kb": 774.3,
       "description": "Colab T4 warm-started 360-deg CCW in-place pirouette (BAM M6 + +-1 deg backlash, 105 iters / 5.16M steps; 346 deg in 4.0s at 1.51 rad/s, 7.8 deg max tilt, 9/9 BAM M6 PASS).",
-      "preview_mp4": "/media/spin-colab.mp4",
+      "preview_mp4": "./media/spin-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",
@@ -2419,7 +2419,7 @@
       "is_s0": false,
       "size_kb": 774.3,
       "description": "Colab T4 warm-started high-speed sprint gait (BAM M6 + +-1 deg backlash, 110 iters / 5.4M steps; +0.474 m/s at cmd_vx=0.50 m/s, 9/9 BAM M6 PASS).",
-      "preview_mp4": "/media/sprint-colab.mp4",
+      "preview_mp4": "./media/sprint-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",
@@ -2636,7 +2636,7 @@
       "is_s0": false,
       "size_kb": 205.6,
       "description": "Calibrated Colab T4 VL53L5CX 8x8 ToF obstacle-avoidance navigator (22.3M steps, ORT err 1.19e-7). Measured 83.3% (10/12) full-physics BAM M6 MuJoCo success rate vs 33.3% reflex baseline, 0% falls, 12.48 s mean arrival.",
-      "preview_mp4": "/media/tof-nav-colab.mp4",
+      "preview_mp4": "./media/tof-nav-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",
@@ -2663,7 +2663,7 @@
       "is_s0": false,
       "size_kb": 775.4,
       "description": "Colab L4 GPU-trained MicroDuck velstand policy (Mjlab-VelStand-Rough-Backlash-MicroDuck, 1000 iters / 49.15M steps, walk + quiet stand + yaw + fall recovery).",
-      "preview_mp4": "/media/velstand-colab.mp4",
+      "preview_mp4": "./media/velstand-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",
@@ -2738,7 +2738,7 @@
       "is_s0": false,
       "size_kb": 774.3,
       "description": "Colab T4 warm-started full-body celebration waddle dance (BAM M6 + +-1 deg backlash, 105 iters / 5.16M steps; alternating left-right foot taps with hip-roll sway and head roll, 35.5 m/s^2 max |az|, 9/9 BAM M6 PASS).",
-      "preview_mp4": "/media/waddle-dance-colab.mp4",
+      "preview_mp4": "./media/waddle-dance-colab.mp4",
       "eval": {
         "type": "bam_m6",
         "verdict": "PASS",

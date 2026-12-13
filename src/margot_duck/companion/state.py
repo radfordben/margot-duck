@@ -95,6 +95,7 @@ class PerceptionFrame:
     cliff_detected: bool = False
     floor_range_m: float = 0.66
     cliff_turn_side: Literal["left", "right", "none"] = "none"
+    detected_target: dict[str, Any] | None = None
 
     @classmethod
     def from_sim_telemetry(

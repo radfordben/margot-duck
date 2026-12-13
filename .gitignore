@@ -37,3 +37,8 @@ events.out.tfevents.*
 *.swp
 *.swo
 MUJOCO_LOG.TXT
+
+# Generated web showcase media & client-side WASM build assets (published to gh-pages)
+web_sim/node_modules/
+firebase_public/sim/
+firebase_public/media/

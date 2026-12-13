@@ -1106,6 +1106,13 @@ def create_app(initial_policy: Path | None = None, backlash: bool = False) -> Fa
             enabled=req.enabled,
         )
 
+    @app.get("/api/companion/quack.wav")
+    def api_companion_quack(style: str = "happy", variant: int = 0) -> Response:
+        from margot_duck.companion.voice import PollenQuackSynth
+
+        wav = PollenQuackSynth().synthesize_wav_bytes(style=style, variant=variant)
+        return Response(content=wav, media_type="audio/wav")
+
     # --- Hardware & Deployment Readiness API ---
     @app.get("/api/hardware/status")
     def api_hardware_status() -> dict[str, Any]:

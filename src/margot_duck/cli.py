@@ -647,5 +647,66 @@ def companion_chat(
     console.print_json(json.dumps(directive.to_dict()))
 
 
+@companion_app.command("quack")
+def companion_quack(
+    style: Literal["happy", "curious", "alarm", "proud", "sleepy", "playful"] = typer.Argument(
+        "happy", help="Quack vocalization style"
+    ),
+    out: Path = typer.Option(Path("renders/quack.wav"), "--out", "-o", help="Output 48 kHz WAV file"),
+    seed: int = typer.Option(4145077059, "--seed", help="32-bit MicroDuck voice personality seed"),
+    variant: int = typer.Option(0, "--variant"),
+) -> None:
+    """Synthesize an authentic Pollen Robotics MicroDuck droid quack WAV."""
+    from margot_duck.companion.voice import PollenQuackSynth
+
+    synth = PollenQuackSynth(seed=seed)
+    saved = synth.write_wav(out, style=style, variant=variant)
+    console.print(
+        f"[green]Synthesized[/green] {saved} (style={style}, seed={seed}, "
+        f"pitch={synth.personality.pitch_center_hz:.1f} Hz)"
+    )
+
+
+@companion_app.command("pull-detectors")
+def companion_pull_detectors(
+    out_dir: Path = typer.Option(Path("policies/detectors"), "--out", "-o"),
+) -> None:
+    """Download Pollen's official YOLO11n person and duck ONNX detectors from Hugging Face."""
+    from margot_duck.companion.vision import pull_official_detectors
+
+    paths = pull_official_detectors(out_dir)
+    for key, path in paths.items():
+        console.print(f"[green]Downloaded[/green] {key} -> {path}")
+
+
+@app.command("publish-fleet")
+def publish_fleet_cmd(
+    hf_user: str = typer.Option("radfordben", "--hf-user", help="Hugging Face username or org"),
+    push: bool = typer.Option(False, "--push", help="Push validated repos to Hugging Face (requires HF_TOKEN)"),
+    public: bool = typer.Option(True, "--public/--private", help="Create public repos for Policy Playground / Arena"),
+) -> None:
+    """Validate and optionally publish all passing 61D->14D MicroDuck bundles to Hugging Face Hub."""
+    from margot_duck.deployment.fleet_publish import publish_fleet
+
+    rep = publish_fleet(hf_user=hf_user, push=push, public=public)
+    t = Table(title=f"MicroDuck Fleet Publish ({'LIVE PUSH' if push else 'DRY RUN'})")
+    t.add_column("Bundle")
+    t.add_column("HF Repo")
+    t.add_column("Kind / Encoding")
+    t.add_column("Ready")
+    t.add_column("Status")
+    for p in rep.plans:
+        status = p.hub_url if p.pushed else ("ready for --push" if p.ready else "; ".join(p.issues))
+        t.add_row(
+            p.name,
+            p.repo_id,
+            f"{p.kind}/{p.encoding}",
+            "[green]YES[/green]" if p.ready else "[yellow]NO[/yellow]",
+            status,
+        )
+    console.print(t)
+    console.print(f"Ready: {rep.ready_count}/{rep.total_candidates} | Pushed: {rep.pushed_count}")
+
+
 if __name__ == "__main__":
     app()

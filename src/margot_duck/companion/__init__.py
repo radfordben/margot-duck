@@ -29,6 +29,19 @@ from margot_duck.companion.tof_nav import (
     evaluate_tof_navigator,
     render_tof_nav_rollout,
 )
+from margot_duck.companion.vision import (
+    DetectionBox,
+    PollenVisionDetector,
+    arbitrate_duck_over_person,
+    decode_single_class_yolo,
+    follow_twist_from_detection,
+    pull_official_detectors,
+)
+from margot_duck.companion.voice import (
+    DEFAULT_VOICE_SEED,
+    DuckVoicePersonality,
+    PollenQuackSynth,
+)
 
 __all__ = [
     "CliffStatus",
@@ -38,18 +51,27 @@ __all__ = [
     "CompanionDispatcher",
     "CompanionVitals",
     "DEFAULT_TOF_NAV_ONNX",
+    "DEFAULT_VOICE_SEED",
+    "DetectionBox",
+    "DuckVoicePersonality",
     "EMOTION_SYNONYMS",
     "LLMDirector",
     "LearnedToFNavigator",
     "PerceptionFrame",
+    "PollenQuackSynth",
+    "PollenVisionDetector",
     "QuackStyle",
     "RobotdDispatcher",
     "RuleBasedDirector",
     "TRICK_PATTERNS",
     "ToFNavEvalSummary",
+    "arbitrate_duck_over_person",
     "clamp_twist",
+    "decode_single_class_yolo",
     "detect_tof_cliff",
     "evaluate_tof_navigator",
+    "follow_twist_from_detection",
+    "pull_official_detectors",
     "render_tof_nav_rollout",
     "run_robotd_companion_loop",
 ]

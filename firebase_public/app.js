@@ -6,6 +6,9 @@ const state = {
   skills: [],
   runs: [],
   rehearsal: null,
+  arena: null,
+  wasmPolicies: [],
+  sim: null,
   filter: "all",
   fb: null, // { auth, db, user, notesBySkill }
 };
@@ -137,9 +140,17 @@ function renderSkills() {
           ]),
         ]),
         el("div", { className: "card-actions" }, [
+          skill.wasm_playable
+            ? el("button", {
+                type: "button",
+                className: "btn btn-primary btn-sm",
+                textContent: "Run in 3D Sim",
+                onclick: () => openInWasmSim(skill.name),
+              })
+            : null,
           el("button", {
             type: "button",
-            className: "btn btn-primary btn-sm",
+            className: skill.wasm_playable ? "btn btn-sm" : "btn btn-primary btn-sm",
             textContent: "Inspect & Notes",
             onclick: () => openSkillDialog(skill),
           }),
@@ -425,19 +436,172 @@ async function saveSkillNote(skillId, payload) {
   showToast(`Saved Firestore note for ${skillId}`);
 }
 
+function renderArena() {
+  const card = $("#arena-card");
+  const tbody = $("#arena-table tbody");
+  const results = state.arena?.results || [];
+  if (!results.length) {
+    card.hidden = true;
+    return;
+  }
+  card.hidden = false;
+  const meta = $("#arena-meta");
+  if (meta && state.arena?.scorer) {
+    meta.textContent = `${state.arena.scorer} · ${state.arena.platform || "MuJoCo 3.10"}`;
+  }
+  const rows = results.map((r) => {
+    const seedsFinished = Number(r.seeds_finished ?? 0);
+    const allFinished = seedsFinished === 5 && r.score !== null && r.score !== undefined;
+    const scoreText =
+      seedsFinished > 0 && r.score !== null && r.score !== undefined
+        ? `${Number(r.score).toFixed(3)} s`
+        : "DNF";
+    const vxText =
+      r.command_vx !== null && r.command_vx !== undefined ? `${Number(r.command_vx).toFixed(2)} m/s` : "-";
+    const seedCls = allFinished ? "badge-pass" : seedsFinished > 0 ? "badge-warn" : "badge-fail";
+    return el("tr", {}, [
+      el("td", { textContent: r.bundle }),
+      el("td", { textContent: r.event || r.event_id || "-" }),
+      el("td", {}, [el("span", { className: `badge ${seedCls}`, textContent: `${seedsFinished}/5` })]),
+      el("td", { textContent: scoreText }),
+      el("td", { textContent: vxText }),
+    ]);
+  });
+  tbody.replaceChildren(...rows);
+}
+
+function activateTab(tabId) {
+  const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+  for (const t of tabs) {
+    const active = t.id === tabId;
+    t.classList.toggle("active", active);
+    t.setAttribute("aria-selected", String(active));
+    t.tabIndex = active ? 0 : -1;
+    const panel = document.getElementById(t.getAttribute("aria-controls"));
+    if (panel) panel.hidden = !active;
+  }
+}
+
+function renderWasmPolicyControls() {
+  const sel = $("#sel-sim-policy");
+  const chips = $("#sim-chips");
+  if (!sel || !chips) return;
+
+  sel.replaceChildren(
+    ...state.wasmPolicies.map((p) =>
+      el("option", { value: p.name, textContent: `${p.name} (${p.kind})` }),
+    ),
+  );
+  if (state.wasmPolicies.some((p) => p.name === "velstand-colab")) {
+    sel.value = "velstand-colab";
+  }
+
+  const chipButtons = state.wasmPolicies.map((p) =>
+    el("button", {
+      type: "button",
+      className: "btn btn-sm",
+      "data-sim-policy": p.name,
+      textContent: p.name.replace(/-colab$/, ""),
+      onclick: () => launchOrSwapWasmSim(p.name),
+    }),
+  );
+  chips.replaceChildren(...chipButtons);
+}
+
+function highlightActiveSimChip(name) {
+  for (const btn of document.querySelectorAll("[data-sim-policy]")) {
+    btn.classList.toggle("active", btn.dataset.simPolicy === name);
+  }
+}
+
+async function launchOrSwapWasmSim(policyName = null) {
+  const btnLaunch = $("#btn-sim-launch");
+  const sel = $("#sel-sim-policy");
+  const btnPause = $("#btn-sim-pause");
+  const btnReset = $("#btn-sim-reset");
+  const btnBall = $("#btn-sim-ball");
+  const btnSit = $("#btn-sim-sit");
+
+  try {
+    if (!state.sim) {
+      btnLaunch.disabled = true;
+      btnLaunch.textContent = "Loading WASM...";
+      const { MargotWasmSimulator } = await import("./wasm-sim.js");
+      state.sim = new MargotWasmSimulator({
+        panel: $("#panel-sim"),
+        viewport: $("#sim-viewport"),
+        status: $("#sim-status"),
+        policySelect: sel,
+        pauseBtn: btnPause,
+        sitBtn: btnSit,
+        statTime: $("#sim-stat-time"),
+        statZ: $("#sim-stat-z"),
+        statTilt: $("#sim-stat-tilt"),
+        statPerf: $("#sim-stat-perf"),
+      });
+      await state.sim.init(policyName || sel.value || null);
+      btnLaunch.textContent = "3D Physics Active";
+      sel.disabled = false;
+      btnPause.disabled = false;
+      btnReset.disabled = false;
+      btnBall.disabled = false;
+    } else if (policyName) {
+      await state.sim.selectPolicy(policyName);
+      state.sim.start();
+    } else {
+      state.sim.start();
+    }
+    if (state.sim?.activePolicy) {
+      highlightActiveSimChip(state.sim.activePolicy.name);
+    }
+  } catch (err) {
+    btnLaunch.disabled = false;
+    btnLaunch.textContent = "Retry 3D Physics";
+    $("#sim-status").textContent = `Init failed: ${err?.message || err}`;
+    showToast(`3D Sim error: ${err?.message || err}`);
+  }
+}
+
+async function openInWasmSim(policyName) {
+  activateTab("tab-sim");
+  await launchOrSwapWasmSim(policyName);
+}
+
+function wireWasmControls() {
+  $("#btn-sim-launch")?.addEventListener("click", () => launchOrSwapWasmSim($("#sel-sim-policy")?.value || null));
+  $("#sel-sim-policy")?.addEventListener("change", (ev) => launchOrSwapWasmSim(ev.target.value));
+  $("#btn-sim-pause")?.addEventListener("click", () => state.sim?.togglePause());
+  $("#btn-sim-reset")?.addEventListener("click", () => {
+    const active = state.sim?.activePolicy?.name || "";
+    const withBall = active === "kick-right-colab" || active === "kick-left-colab";
+    const ballSide = active === "kick-right-colab" ? -0.045 : active === "kick-left-colab" ? 0.045 : 0;
+    state.sim?.resetDuck({ withBall, ballSide });
+  });
+  $("#btn-sim-ball")?.addEventListener("click", () => state.sim?.placeBall({ nearDuck: true, side: 0 }));
+  $("#btn-sim-sit")?.addEventListener("click", () => state.sim?.toggleSitStand());
+
+  for (const btn of document.querySelectorAll("[data-twist]")) {
+    const [vx, vy, vyaw] = btn.dataset.twist.split(",").map(Number);
+    const apply = () => state.sim?.setDpadTwist(vx, vy, vyaw);
+    const clear = () => state.sim?.setDpadTwist(0, 0, 0);
+    btn.addEventListener("pointerdown", apply);
+    btn.addEventListener("pointerup", clear);
+    btn.addEventListener("pointerleave", clear);
+    btn.addEventListener("click", apply);
+  }
+
+  $("#btn-copy-fleet-push")?.addEventListener("click", () =>
+    copyText(
+      "HF_TOKEN=hf_... uv run margot publish-fleet --hf-user radfordben --push",
+      "Hugging Face fleet push command",
+    ),
+  );
+}
+
 function wireNavigation() {
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   tabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      for (const t of tabs) {
-        const active = t === tab;
-        t.classList.toggle("active", active);
-        t.setAttribute("aria-selected", String(active));
-        t.tabIndex = active ? 0 : -1;
-        const panel = document.getElementById(t.getAttribute("aria-controls"));
-        if (panel) panel.hidden = !active;
-      }
-    });
+    tab.addEventListener("click", () => activateTab(tab.id));
   });
 
   const filterBtns = Array.from(document.querySelectorAll("[data-filter]"));
@@ -455,18 +619,28 @@ function wireNavigation() {
 
   $("#sel-run").addEventListener("change", renderCurve);
   $("#sel-metric").addEventListener("change", renderCurve);
+  wireWasmControls();
 }
 
 async function boot() {
   wireNavigation();
-  const [catRes, runsRes, rehRes] = await Promise.all([
+  const [catRes, runsRes, rehRes, arenaRes, simManifestRes] = await Promise.all([
     fetch("./data/catalog.json"),
     fetch("./data/runs.json"),
     fetch("./data/rehearsal.json"),
+    fetch("./data/arena_scores.json").catch(() => null),
+    fetch("./sim/policies/manifest.json").catch(() => null),
   ]);
   const cat = await catRes.json();
   const runs = await runsRes.json();
   const reh = await rehRes.json();
+  if (arenaRes && arenaRes.ok) {
+    state.arena = await arenaRes.json();
+  }
+  if (simManifestRes && simManifestRes.ok) {
+    const simManifest = await simManifestRes.json();
+    state.wasmPolicies = simManifest.policies || [];
+  }
 
   state.skills = cat.skills || [];
   state.runs = runs.runs || [];
@@ -483,7 +657,9 @@ async function boot() {
   );
 
   renderSkills();
+  renderWasmPolicyControls();
   renderCurve();
+  renderArena();
   renderFleet();
   await initOptionalFirebase();
 }

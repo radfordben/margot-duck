@@ -1,0 +1,11 @@
+{
+  "name": "margot-duck-wasm-sim",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@mujoco/mujoco": "^3.10.0",
+    "onnxruntime-web": "^1.20.0",
+    "three": "^0.170.0"
+  }
+}

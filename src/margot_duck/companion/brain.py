@@ -330,6 +330,40 @@ class RuleBasedDirector:
                 source="autonomous",
             )
 
+        # 2.5. Vision follow-me / duck greeting from Pollen NPU person/duck detector
+        if perception.detected_target is not None:
+            from margot_duck.companion.vision import DetectionBox, follow_twist_from_detection
+
+            dt = perception.detected_target
+            box = DetectionBox(
+                label="duck" if dt.get("label") == "duck" else "person",
+                score=float(dt.get("score", 0.8)),
+                cx=float(dt.get("cx", 0.5)),
+                cy=float(dt.get("cy", 0.5)),
+                w=float(dt.get("w", 0.2)),
+                h=float(dt.get("h", 0.2)),
+            )
+            twist, head_look = follow_twist_from_detection(box)
+            if box.label == "duck":
+                return CompanionDirective(
+                    emotion="excited",
+                    twist=twist,
+                    head_look=head_look,
+                    quack="playful",
+                    speech_reply="Spotted another MicroDuck!",
+                    reason=f"Pollen duck detector lock (score={box.score:.2f}, cx={box.cx:.2f}, h={box.h:.2f})",
+                    goal="greet_duck",
+                    source="autonomous",
+                )
+            return CompanionDirective(
+                emotion="curious" if twist[0] > 0.05 else "happy",
+                twist=twist,
+                head_look=head_look,
+                reason=f"Pollen person detector follow-me (score={box.score:.2f}, cx={box.cx:.2f}, h={box.h:.2f})",
+                goal="follow_person",
+                source="autonomous",
+            )
+
         # 3. VL53L5CX ToF obstacle avoidance during autonomous roam
         if perception.nearest_obstacle_m < 0.36:
             turn = 0.50 if perception.clear_side == "left" else -0.50

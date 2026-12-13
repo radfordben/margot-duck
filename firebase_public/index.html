@@ -4,21 +4,28 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark" />
-  <title>MargotDuck Skill Showcase | Firebase Portal</title>
-  <meta name="description" content="Public MargotDuck MicroDuck RL skill gallery, BAM M6 safety scorecards, Colab training curves, and optional Firebase owner workspace." />
+  <title>MargotDuck Skill Portal | MicroDuck RL &amp; Live 3D WASM Sim</title>
+  <meta name="description" content="Public MargotDuck MicroDuck RL skill gallery, client-side MuJoCo WASM + ONNX Runtime Web 3D simulator, BAM M6 and MicroDuck Arena scorecards, and Colab training curves." />
   <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./sim/runtime/three.module.min.js"
+      }
+    }
+  </script>
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true">M</span>
       <div>
-        <h1>MargotDuck Skill Showcase</h1>
-        <p class="subtitle">Pollen Robotics MicroDuck · BAM M6 + ±1° Backlash · 50 Hz ONNX</p>
+        <h1>MargotDuck Skill Portal</h1>
+        <p class="subtitle">Pollen Robotics MicroDuck · BAM M6 + ±1° Backlash · 50 Hz ONNX · Browser MuJoCo WASM</p>
       </div>
     </div>
     <div class="auth-bar">
-      <span class="status-pill" id="firebase-status">Static Showcase Mode</span>
+      <span class="status-pill" id="firebase-status">Static Mode</span>
       <button type="button" class="btn btn-primary" id="btn-auth" hidden>Sign in with Google</button>
     </div>
   </header>
@@ -45,8 +52,9 @@
 
     <nav class="tab-bar" role="tablist" aria-label="Portal sections">
       <button type="button" class="tab-btn active" role="tab" id="tab-skills" aria-selected="true" aria-controls="panel-skills">Skill Gallery</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-sim" aria-selected="false" aria-controls="panel-sim" tabindex="-1">Live 3D Sim (WASM)</button>
       <button type="button" class="tab-btn" role="tab" id="tab-curves" aria-selected="false" aria-controls="panel-curves" tabindex="-1">Training Curves</button>
-      <button type="button" class="tab-btn" role="tab" id="tab-fleet" aria-selected="false" aria-controls="panel-fleet" tabindex="-1">Fleet &amp; Deploy</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-fleet" aria-selected="false" aria-controls="panel-fleet" tabindex="-1">Fleet &amp; Arena</button>
     </nav>
 
     <section id="panel-skills" role="tabpanel" aria-labelledby="tab-skills">
@@ -56,9 +64,78 @@
           <button type="button" class="btn btn-sm" data-filter="pass" aria-pressed="false">PASS Only</button>
           <button type="button" class="btn btn-sm" data-filter="s0" aria-pressed="false">S0 21-Emotion</button>
         </div>
-        <span class="hint">Videos auto-play on scroll. Click any card for BAM M6 scenario breakdown or owner Firestore notes.</span>
+        <span class="hint">Videos auto-play on scroll. Launch any passing 61D skill directly in the browser 3D MuJoCo simulator.</span>
       </div>
       <div class="skill-grid" id="skill-grid"></div>
+    </section>
+
+    <section id="panel-sim" role="tabpanel" aria-labelledby="tab-sim" hidden>
+      <div class="panel-card">
+        <div class="panel-head">
+          <div>
+            <h2>Client-Side 3D MuJoCo WASM + ONNX Runtime Web</h2>
+            <p class="hint">Runs real 200 Hz MuJoCo physics and 50 Hz ONNX neural policies locally in your browser with zero server.</p>
+          </div>
+          <span class="status-pill" id="sim-status">Idle (on-demand download)</span>
+        </div>
+
+        <div class="sim-toolbar">
+          <button type="button" class="btn btn-primary" id="btn-sim-launch">Launch 3D Physics</button>
+          <label for="sel-sim-policy" class="sr-only">Active ONNX policy</label>
+          <select id="sel-sim-policy" disabled></select>
+          <button type="button" class="btn btn-sm" id="btn-sim-pause" disabled>Pause</button>
+          <button type="button" class="btn btn-sm" id="btn-sim-reset" disabled>Reset Duck</button>
+          <button type="button" class="btn btn-sm" id="btn-sim-ball" disabled>Place Ball</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-sim-sit" hidden>Command: Stand Up</button>
+        </div>
+
+        <div class="sim-chips" id="sim-chips" aria-label="Quick skill hot-swap"></div>
+
+        <div class="sim-layout">
+          <div class="sim-viewport" id="sim-viewport">
+            <div class="sim-placeholder">
+              <p>Click <strong>Launch 3D Physics</strong> to download MuJoCo WASM, MicroDuck STL meshes, and run our 13 passing ONNX policies live in WebGL 2.</p>
+              <p class="hint">Drag to orbit · Scroll to zoom · WASD or Arrow keys steer walking policies.</p>
+            </div>
+          </div>
+
+          <aside class="sim-sidebar">
+            <div class="sim-stats">
+              <div class="metric-cell">
+                <span>Sim Time</span>
+                <strong id="sim-stat-time">0.00 s</strong>
+              </div>
+              <div class="metric-cell">
+                <span>Trunk Z</span>
+                <strong id="sim-stat-z">12.0 cm</strong>
+              </div>
+              <div class="metric-cell">
+                <span>Tilt</span>
+                <strong id="sim-stat-tilt">0.0°</strong>
+              </div>
+              <div class="metric-cell">
+                <span>Tick Latency</span>
+                <strong id="sim-stat-perf">-</strong>
+              </div>
+            </div>
+
+            <div class="dpad-box">
+              <span class="kpi-label">Steer Walking Policy (WASD / Arrows)</span>
+              <div class="dpad-grid" role="group" aria-label="Walking direction pad">
+                <button type="button" class="btn btn-sm" data-twist="0.35,0,0.8">Fwd-L</button>
+                <button type="button" class="btn btn-sm" data-twist="0.45,0,0">Forward</button>
+                <button type="button" class="btn btn-sm" data-twist="0.35,0,-0.8">Fwd-R</button>
+                <button type="button" class="btn btn-sm" data-twist="0.1,0,0.9">Turn L</button>
+                <button type="button" class="btn btn-sm" data-twist="0,0,0">Cruise</button>
+                <button type="button" class="btn btn-sm" data-twist="0.1,0,-0.9">Turn R</button>
+                <button type="button" class="btn btn-sm" data-twist="0,0.22,0">Strafe L</button>
+                <button type="button" class="btn btn-sm" data-twist="-0.25,0,0">Back</button>
+                <button type="button" class="btn btn-sm" data-twist="0,-0.22,0">Strafe R</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
     </section>
 
     <section id="panel-curves" role="tabpanel" aria-labelledby="tab-curves" hidden>
@@ -87,10 +164,35 @@
     </section>
 
     <section id="panel-fleet" role="tabpanel" aria-labelledby="tab-fleet" hidden>
+      <div class="panel-card" id="arena-card" hidden>
+        <div class="panel-head">
+          <h2>Official Pollen MicroDuck Arena (5-Seed Scores)</h2>
+          <span class="hint" id="arena-meta">Scored with <code>pollen-robotics/microduck-arena</code></span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="arena-table">
+            <thead>
+              <tr>
+                <th scope="col">Bundle</th>
+                <th scope="col">Arena Event</th>
+                <th scope="col">Seeds Finished</th>
+                <th scope="col">5-Seed Score</th>
+                <th scope="col">Best Command vx</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
       <div class="panel-card">
         <div class="panel-head">
           <h2>Hardware &amp; Hugging Face Publish Readiness</h2>
-          <span class="hint">Verified by <code>uv run margot duck rehearse</code></span>
+          <span class="hint">Verified by <code>uv run margot duck rehearse</code> and <code>uv run margot publish-fleet</code></span>
+        </div>
+        <div class="fleet-push-bar">
+          <code class="code-line">HF_TOKEN=hf_... uv run margot publish-fleet --hf-user radfordben --push</code>
+          <button type="button" class="btn btn-sm" id="btn-copy-fleet-push">Copy Fleet Push</button>
         </div>
         <div class="table-wrap">
           <table class="data-table" id="fleet-table">

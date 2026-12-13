@@ -3,9 +3,12 @@
 // Zero server and zero COOP/COEP headers required (single-threaded WASM + WebGL 2).
 
 import * as THREE from "three";
-import { OrbitControls } from "./sim/runtime/OrbitControls.js";
-import loadMujoco from "./sim/runtime/mujoco.js";
-import * as ort from "./sim/runtime/ort.wasm.bundle.min.mjs";
+import { OrbitControls } from "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/OrbitControls.js";
+import loadMujoco from "https://cdn.jsdelivr.net/npm/@mujoco/mujoco@3.17.0/mujoco.js";
+import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.bundle.min.mjs";
+
+const MUJOCO_CDN_BASE = "https://cdn.jsdelivr.net/npm/@mujoco/mujoco@3.17.0/";
+const ORT_CDN_BASE = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 
 const CTRL_DT = 0.02; // 50 Hz policy rate (4 x 0.005 s MuJoCo substeps)
 const SUBSTEPS = 4;
@@ -144,14 +147,13 @@ export class MargotWasmSimulator {
     }
 
     // Configure single-threaded WASM ORT (zero COOP/COEP headers required)
-    const runtimeBaseUrl = new URL("./sim/runtime/", import.meta.url).href;
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.proxy = false;
-    ort.env.wasm.wasmPaths = runtimeBaseUrl;
+    ort.env.wasm.wasmPaths = ORT_CDN_BASE;
 
     const [mj, filesRes] = await Promise.all([
       loadMujoco({
-        locateFile: (file) => `${runtimeBaseUrl}${file}`,
+        locateFile: (file) => `${MUJOCO_CDN_BASE}${file}`,
       }),
       fetch("./sim/simulation/files.json"),
     ]);

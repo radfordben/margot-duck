@@ -46,31 +46,15 @@ SCENE_WASM_XML = """<mujoco model="margot_wasm_scene">
 
 
 def _stage_wasm_simulator(custom_items: list[dict]) -> dict[str, int]:
-    """Copy zero-bundler MuJoCo WASM + ORT Web + Three.js + robot assets + passing 61D->14D ONNX files."""
-    runtime_dir = SIM_DIR / "runtime"
+    """Stage robot XML/STL assets and passing 61D->14D ONNX policies for the browser WASM simulator."""
     sim_xml_dir = SIM_DIR / "simulation"
     sim_assets_dir = sim_xml_dir / "assets"
     sim_policies_dir = SIM_DIR / "policies"
 
-    for d in (runtime_dir, sim_xml_dir, sim_assets_dir, sim_policies_dir):
+    for d in (sim_xml_dir, sim_assets_dir, sim_policies_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    runtime_sources = [
-        WEB_SIM_MODULES / "three" / "build" / "three.module.min.js",
-        WEB_SIM_MODULES / "three" / "examples" / "jsm" / "controls" / "OrbitControls.js",
-        WEB_SIM_MODULES / "@mujoco" / "mujoco" / "mujoco.js",
-        WEB_SIM_MODULES / "@mujoco" / "mujoco" / "mujoco.wasm",
-        WEB_SIM_MODULES / "onnxruntime-web" / "dist" / "ort.wasm.bundle.min.mjs",
-        WEB_SIM_MODULES / "onnxruntime-web" / "dist" / "ort-wasm-simd-threaded.mjs",
-        WEB_SIM_MODULES / "onnxruntime-web" / "dist" / "ort-wasm-simd-threaded.wasm",
-    ]
     runtime_copied = 0
-    for src in runtime_sources:
-        if src.exists():
-            dst = runtime_dir / src.name
-            shutil.copyfile(src, dst)
-            dst.chmod(0o644)
-            runtime_copied += 1
 
     # Stage robot XML + ball XML + exact referenced STLs
     robot_dir = get_robot_assets_dir()

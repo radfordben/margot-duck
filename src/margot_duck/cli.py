@@ -461,6 +461,87 @@ def duck_rehearse(
         raise typer.Exit(code=1)
 
 
+@duck_app.command("shadow")
+def duck_shadow(
+    onnx_path: Path = typer.Argument(..., help="Path to 61D->14D .onnx policy to verify in read-only shadow mode"),
+    frames: int = typer.Option(50, "--frames", "-n", help="Number of state frames to run in shadow mode"),
+    sim: bool = typer.Option(False, "--sim", help="Use local BAM M6 MuJoCo standing sim instead of live robotd socket"),
+    socket_path: Path | None = typer.Option(None, "--socket", help="Optional robotd / duck-sim Unix socket"),
+    out: Path | None = typer.Option(None, "--out", "-o", help="Write JSON shadow check report"),
+) -> None:
+    """Run an ONNX policy in read-only shadow mode without ever sending motor commands."""
+    from margot_duck.hardware.shadow import run_shadow_check
+
+    rep = run_shadow_check(onnx_path, frames=frames, socket_path=socket_path, use_sim=sim)
+    color = {"SAFE_TO_ENABLE": "green", "WARN": "yellow", "BLOCK": "red"}[rep.verdict]
+    console.print(
+        f"[bold {color}]Shadow Verdict: {rep.verdict}[/bold {color}] "
+        f"(frames={rep.frames_evaluated}, writes_sent={rep.write_commands_sent}, "
+        f"gz={rep.mean_gravity_z:+.3f}, max_norm={rep.max_action_norm:.2f}, "
+        f"max_delta={rep.max_joint_delta_rad:.2f} rad, p95={rep.p95_latency_ms:.3f} ms)"
+    )
+    for note in rep.notes:
+        console.print(f"[yellow]! {note}[/yellow]")
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(rep.to_dict(), indent=2) + "\n")
+    if rep.verdict == "BLOCK":
+        raise typer.Exit(code=1)
+
+
+@duck_app.command("do")
+def duck_do(
+    skill_name: str = typer.Argument(..., help="Skill name registered on robotd (e.g. spin-colab)"),
+    cmd: str | None = typer.Option(None, "--command", help="Optional X,Y,Z per-run command"),
+    cmd_min: str | None = typer.Option(None, "--command-min", help="Declared lower bound X,Y,Z"),
+    cmd_max: str | None = typer.Option(None, "--command-max", help="Declared upper bound X,Y,Z"),
+    socket_path: Path | None = typer.Option(None, "--socket"),
+) -> None:
+    """Invoke upstream robotd 0.24.2 `robot.do` with strict command-bound refusal."""
+
+    def _parse_xyz(raw: str | None) -> tuple[float, float, float] | None:
+        if raw is None:
+            return None
+        parts = [float(p.strip()) for p in raw.split(",")]
+        if len(parts) != 3:
+            raise typer.BadParameter(f"Expected 3 comma-separated floats, got {raw!r}")
+        return (parts[0], parts[1], parts[2])
+
+    res = RobotdClient(socket_path).do_skill(
+        skill_name,
+        command=_parse_xyz(cmd),
+        command_min=_parse_xyz(cmd_min),
+        command_max=_parse_xyz(cmd_max),
+    )
+    console.print_json(json.dumps(res))
+
+
+@duck_app.command("policies")
+def duck_policies(socket_path: Path | None = typer.Option(None, "--socket")) -> None:
+    """List installed slots and skills from robotd (`policy.list`)."""
+    console.print_json(json.dumps(RobotdClient(socket_path).policy_list()))
+
+
+@app.command("mcp")
+def mcp_cmd(
+    transport: Literal["mock", "sim", "unix", "ssh"] = typer.Option(
+        "mock", "--transport", "-t", help="Transport: mock | sim | unix | ssh"
+    ),
+    host: str | None = typer.Option(None, "--host", help="Robot host for ssh transport (e.g. microduck.local)"),
+    socket_path: Path | None = typer.Option(None, "--socket", help="Unix socket path for unix transport"),
+    print_config: bool = typer.Option(
+        False, "--print-config", help="Print copy-paste MCP JSON config for Claude / Cursor / Gemini CLI and exit"
+    ),
+) -> None:
+    """Run the agent-agnostic MargotDuck MCP server over stdio."""
+    from margot_duck.hardware.mcp_server import client_config_snippet, run_mcp_stdio
+
+    if print_config:
+        console.print_json(json.dumps(client_config_snippet(transport=transport, host=host or "microduck.local")))
+        return
+    run_mcp_stdio(transport=transport, host=host, socket_path=socket_path)
+
+
 # ---------------------------------------------------------------------------
 # `margot s0` subcommands for unified walking + 21-emotion S0 stack
 # ---------------------------------------------------------------------------

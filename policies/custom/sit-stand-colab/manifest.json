@@ -10,20 +10,25 @@
     "control_hz": 50
   },
   "name": "sit-stand-colab",
-  "kind": "perpetual",
+  "kind": "scripted",
   "entry_pose": "standing",
   "description": "Colab L4 GPU-trained MicroDuck sit-and-stand policy (Mjlab-SitStand-Rough-Backlash-MicroDuck, 2750 iters / 135.2M steps).",
   "command": {
-    "encoding": "constant",
+    "encoding": "posture_flag",
+    "slot": "twist.vx",
+    "sit": 1.0,
+    "stand": 0.0,
     "idle": [
       0.0,
       0.0,
       0.0
     ],
-    "twist": "velocity [vx, vy, vyaw] (zeros if unused)",
-    "head": "4D neck/head deltas in rad (zeros if unused)",
+    "twist": "posture flag on twist.vx (1.0=sit, 0.0=stand)",
+    "head": "4D neck/head deltas in rad (steerable while seated)",
     "body": "6D body pose deltas (zeros if unused)"
   },
+  "ramp_s": 2.0,
+  "unwind_s": 1.0,
   "slot": "sitstand",
   "training": {
     "exported": "2026-11-30T04:23:58Z",

@@ -137,8 +137,166 @@ class RobotdClient:
     def trigger_skill(self, skill_name: str) -> Any:
         return self.call("robot.runSkill", {"name": skill_name})
 
+    def do_skill(
+        self,
+        skill_name: str,
+        *,
+        command: tuple[float, float, float] | None = None,
+        command_min: tuple[float, float, float] | None = None,
+        command_max: tuple[float, float, float] | None = None,
+    ) -> Any:
+        """Invoke upstream `robot.do` (robotd 0.24.2+) with strict refusal outside declared bounds."""
+        params: dict[str, Any] = {"name": str(skill_name)}
+        if command is not None:
+            if len(command) != 3:
+                raise SafetyEnvelopeError(f"robot.do command must be 3 floats, got {command!r}")
+            cmd = [float(command[0]), float(command[1]), float(command[2])]
+            if command_min is None or command_max is None:
+                raise SafetyEnvelopeError(
+                    "robot.do refuses per-run command unless command_min and command_max bounds are declared"
+                )
+            axes = ("x", "y", "z")
+            for idx, axis in enumerate(axes):
+                lo = float(command_min[idx])
+                hi = float(command_max[idx])
+                if not (lo <= cmd[idx] <= hi):
+                    raise SafetyEnvelopeError(
+                        f"robot.do axis {axis}={cmd[idx]:+.3f} outside declared range [{lo:+.3f}, {hi:+.3f}]"
+                    )
+            params["command"] = cmd
+        return self.call("robot.do", params)
+
+    def policy_list(self) -> Any:
+        return self.call("policy.list")
+
+    def policy_load(self, slot: str, source: str) -> Any:
+        if slot not in VALID_SLOTS:
+            raise ValueError(f"Invalid slot {slot!r}; choose from {VALID_SLOTS}")
+        return self.call("policy.load", {"slot": slot, "source": str(source)})
+
+    def policy_add(
+        self,
+        name: str,
+        source: str,
+        *,
+        command: tuple[float, float, float] | None = None,
+        command_min: tuple[float, float, float] | None = None,
+        command_max: tuple[float, float, float] | None = None,
+    ) -> Any:
+        params: dict[str, Any] = {"name": str(name), "source": str(source)}
+        if command is not None:
+            params["command"] = [float(c) for c in command]
+        if command_min is not None:
+            params["command_min"] = [float(c) for c in command_min]
+        if command_max is not None:
+            params["command_max"] = [float(c) for c in command_max]
+        return self.call("policy.add", params)
+
+    def policy_reset(self, slot: str | None = None) -> Any:
+        params: dict[str, Any] = {}
+        if slot is not None:
+            if slot not in VALID_SLOTS:
+                raise ValueError(f"Invalid slot {slot!r}; choose from {VALID_SLOTS}")
+            params["slot"] = slot
+        return self.call("policy.reset", params)
+
+    def policy_check(self) -> Any:
+        return self.call("policy.check")
+
+    def fetch_camera_frame(
+        self,
+        snapshot_url: str = "http://127.0.0.1:8080/snapshot.jpg",
+        timeout_s: float = 2.0,
+    ) -> bytes:
+        """Fetch a single camera frame from MicroDuck's `mediad` HTTP console."""
+        import urllib.request
+
+        with urllib.request.urlopen(snapshot_url, timeout=timeout_s) as resp:  # noqa: S310
+            return bytes(resp.read())
+
     def stop(self) -> Any:
         return self.call("robot.setIntent", {"vx": 0.0, "vy": 0.0, "vyaw": 0.0})
+
+
+class SSHTunnel:
+    """Forwards a remote MicroDuck `/run/robotd.sock` and `mediad :8080` over `ssh -N -L`."""
+
+    def __init__(
+        self,
+        host: str,
+        *,
+        user: str = "microduck",
+        remote_sock: str = "/run/robotd.sock",
+        local_sock: Path | None = None,
+        local_media_port: int = 18080,
+        remote_media_port: int = 8080,
+    ) -> None:
+        import tempfile
+
+        self.host = host
+        self.user = user
+        self.remote_sock = remote_sock
+        self.local_media_port = int(local_media_port)
+        self.remote_media_port = int(remote_media_port)
+        self._tmp_dir: tempfile.TemporaryDirectory[str] | None = None
+        if local_sock is None:
+            self._tmp_dir = tempfile.TemporaryDirectory(prefix="margot_ssh_")
+            self.local_sock = Path(self._tmp_dir.name) / "robotd.sock"
+        else:
+            self.local_sock = Path(local_sock)
+        self._proc: subprocess.Popen[str] | None = None
+
+    @property
+    def media_url(self) -> str:
+        return f"http://127.0.0.1:{self.local_media_port}/snapshot.jpg"
+
+    def start(self, wait_s: float = 4.0) -> Path:
+        import time
+
+        if self.local_sock.exists():
+            self.local_sock.unlink()
+        cmd = [
+            "ssh",
+            "-N",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "BatchMode=yes",
+            "-L",
+            f"{self.local_sock}:{self.remote_sock}",
+            "-L",
+            f"127.0.0.1:{self.local_media_port}:127.0.0.1:{self.remote_media_port}",
+            f"{self.user}@{self.host}",
+        ]
+        self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            if self.local_sock.exists():
+                return self.local_sock
+            if self._proc.poll() is not None:
+                err = self._proc.stderr.read() if self._proc.stderr else ""
+                raise RuntimeError(f"SSH tunnel to {self.user}@{self.host} failed: {err.strip()}")
+            time.sleep(0.05)
+        raise TimeoutError(f"Timed out waiting for SSH forwarded socket {self.local_sock}")
+
+    def close(self) -> None:
+        if self._proc is not None and self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+        self._proc = None
+        if self._tmp_dir is not None:
+            self._tmp_dir.cleanup()
+            self._tmp_dir = None
+
+    def __enter__(self) -> SSHTunnel:
+        self.start()
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self.close()
 
 
 def deploy_policy_ssh(

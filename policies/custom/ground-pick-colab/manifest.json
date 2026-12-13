@@ -14,17 +14,20 @@
   "entry_pose": "standing",
   "description": "Colab T4 GPU-trained MicroDuck ground pick (beak scoop) policy (Mjlab-GroundPick-Rough-Backlash-MicroDuck, 2250 iters / 110.6M steps).",
   "command": {
-    "encoding": "constant",
+    "encoding": "phase",
+    "slots": "twist.vx,twist.vy",
+    "period_s": 4.0,
+    "end_phase": 0.7,
     "idle": [
       0.0,
       0.0,
       0.0
     ],
-    "twist": "velocity [vx, vy, vyaw] (zeros if unused)",
+    "twist": "phase clock [cos(2*pi*phi), sin(2*pi*phi), 0] driven by robotd",
     "head": "4D neck/head deltas in rad (zeros if unused)",
     "body": "6D body pose deltas (zeros if unused)"
   },
-  "duration_s": 4.0,
+  "duration_s": 2.8,
   "chain": false,
   "slot": "ground_pick",
   "training": {

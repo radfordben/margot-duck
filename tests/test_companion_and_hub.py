@@ -237,8 +237,10 @@ def test_learned_tof_navigator_and_director_routing() -> None:
     assert DEFAULT_TOF_NAV_ONNX.exists(), "Expected trained policies/custom/tof-nav-colab/tof_nav.onnx"
     nav = LearnedToFNavigator(DEFAULT_TOF_NAV_ONNX)
 
-    # Clear corridor with target ahead should command positive forward motion within safe envelope
+    # Clear corridor on flat floor (rows 6-7 hit solid floor at 0.88 m / 0.66 m)
     tof_clear = np.full((8, 8), 3.5, dtype=np.float32)
+    tof_clear[6, :] = 0.88
+    tof_clear[7, :] = 0.66
     p_clear = PerceptionFrame.from_sim_telemetry(
         sim_time=1.0,
         trunk_z=0.12,

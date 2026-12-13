@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-10T03:39:46.815998+00:00",
+  "generated_at": "2026-12-13T14:54:53.007548+00:00",
   "skills": [
     {
       "id": "bow-colab",
@@ -1906,7 +1906,7 @@
       "id": "sit-stand-colab",
       "name": "sit-stand-colab",
       "slot": "sitstand",
-      "kind": "perpetual",
+      "kind": "scripted",
       "obs_dim": 61,
       "action_dim": 14,
       "is_s0": false,

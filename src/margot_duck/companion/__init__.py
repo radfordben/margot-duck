@@ -22,13 +22,16 @@ from margot_duck.companion.state import (
 )
 from margot_duck.companion.tof_nav import (
     DEFAULT_TOF_NAV_ONNX,
+    CliffStatus,
     LearnedToFNavigator,
     ToFNavEvalSummary,
+    detect_tof_cliff,
     evaluate_tof_navigator,
     render_tof_nav_rollout,
 )
 
 __all__ = [
+    "CliffStatus",
     "CompanionAgent",
     "CompanionDirective",
     "CompanionDirector",
@@ -45,6 +48,7 @@ __all__ = [
     "TRICK_PATTERNS",
     "ToFNavEvalSummary",
     "clamp_twist",
+    "detect_tof_cliff",
     "evaluate_tof_navigator",
     "render_tof_nav_rollout",
     "run_robotd_companion_loop",

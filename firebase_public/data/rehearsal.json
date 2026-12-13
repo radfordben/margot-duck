@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-10T03:39:46.815923+00:00",
+  "generated_at": "2026-12-13T14:54:53.007471+00:00",
   "passing_bundles": 15,
   "total_bundles": 16,
   "socket_passed": true,
-  "socket_checks": 12,
+  "socket_checks": 14,
   "bundles": [
     {
       "name": "bow-colab",
@@ -19,7 +19,7 @@
       "verdict": "PASS",
       "contract": "61D->14D",
       "hardware_ready": true,
-      "hf_publish_cmd": "uv run margot publish policies/custom/ground-pick-colab/policy.onnx --name ground-pick-colab --kind episodic --duration 4.0 --preview /home/antigravity/radfordben/margot-duck/policies/custom/ground-pick-colab/media/preview.mp4 --description \"Colab T4 GPU-trained MicroDuck ground pick (beak scoop) policy (Mjlab-GroundPick-Rough-Backlash-MicroDuck, 2250 iters / 110.6M steps).\" --repo radfordben/microduck-ground-pick-colab --push --public",
+      "hf_publish_cmd": "uv run margot publish policies/custom/ground-pick-colab/policy.onnx --name ground-pick-colab --kind episodic --duration 2.8 --preview /home/antigravity/radfordben/margot-duck/policies/custom/ground-pick-colab/media/preview.mp4 --description \"Colab T4 GPU-trained MicroDuck ground pick (beak scoop) policy (Mjlab-GroundPick-Rough-Backlash-MicroDuck, 2250 iters / 110.6M steps).\" --repo radfordben/microduck-ground-pick-colab --push --public",
       "deploy_cmd": "uv run margot deploy policies/custom/ground-pick-colab/policy.onnx --host microduck.local --slot ground_pick",
       "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset ground_pick'"
     },
@@ -91,7 +91,7 @@
       "verdict": "PASS",
       "contract": "61D->14D",
       "hardware_ready": true,
-      "hf_publish_cmd": "uv run margot publish policies/custom/sit-stand-colab/policy.onnx --name sit-stand-colab --kind perpetual --slot sitstand --preview /home/antigravity/radfordben/margot-duck/policies/custom/sit-stand-colab/media/preview.mp4 --description \"Colab L4 GPU-trained MicroDuck sit-and-stand policy (Mjlab-SitStand-Rough-Backlash-MicroDuck, 2750 iters / 135.2M steps).\" --repo radfordben/microduck-sit-stand-colab --push --public",
+      "hf_publish_cmd": "uv run margot publish policies/custom/sit-stand-colab/policy.onnx --name sit-stand-colab --kind scripted --preview /home/antigravity/radfordben/margot-duck/policies/custom/sit-stand-colab/media/preview.mp4 --description \"Colab L4 GPU-trained MicroDuck sit-and-stand policy (Mjlab-SitStand-Rough-Backlash-MicroDuck, 2750 iters / 135.2M steps).\" --repo radfordben/microduck-sit-stand-colab --push --public",
       "deploy_cmd": "uv run margot deploy policies/custom/sit-stand-colab/policy.onnx --host microduck.local --slot sitstand",
       "rollback_cmd": "ssh microduck@microduck.local 'sudo robotctl policy reset sitstand'"
     },

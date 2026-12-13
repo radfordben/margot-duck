@@ -25,8 +25,13 @@ from typing import Any
 import numpy as np
 import onnxruntime as ort
 
-from margot_duck.contract import REPO_ROOT
-from margot_duck.deployment.manifest import VALID_SLOTS, validate_onnx_policy
+from margot_duck.contract import DEFAULT_POSE, REPO_ROOT
+from margot_duck.deployment.manifest import (
+    VALID_SLOTS,
+    ManifestError,
+    validate_manifest,
+    validate_onnx_policy,
+)
 from margot_duck.hardware.robotd_client import (
     DEFAULT_ROBOTD_SOCK,
     DEFAULT_SIM_SOCK,
@@ -145,7 +150,22 @@ def _start_ephemeral_robotd_harness(sock_path: Path, skills: list[str]) -> tuple
     srv.listen(8)
     srv.settimeout(0.2)
     stop_ev = threading.Event()
-    state = {"mode": "walk", "vx": 0.0, "vy": 0.0, "vyaw": 0.0, "last_skill": None, "tilt_deg": 1.2, "trunk_z": 0.118}
+    slots = {slot: f"official/{slot}.onnx" for slot in VALID_SLOTS}
+    state = {
+        "mode": "walk",
+        "vx": 0.0,
+        "vy": 0.0,
+        "vyaw": 0.0,
+        "last_skill": None,
+        "tilt_deg": 1.2,
+        "trunk_z": 0.118,
+        "projected_gravity": [0.0, 0.0, -1.0],
+        "base_ang_vel": [0.0, 0.0, 0.0],
+        "joint_pos": [float(x) for x in DEFAULT_POSE],
+        "joint_vel": [0.0] * len(DEFAULT_POSE),
+        "battery_pct": 88.0,
+        "battery_v": 7.55,
+    }
 
     def _serve() -> None:
         while not stop_ev.is_set():
@@ -163,7 +183,13 @@ def _start_ephemeral_robotd_harness(sock_path: Path, skills: list[str]) -> tuple
                 method = req.get("method", "")
                 params = req.get("params") or {}
                 if method == "robot.health":
-                    result: Any = {"ok": True, "bus_hz": 50, "skills": skills}
+                    result: Any = {
+                        "ok": True,
+                        "bus_hz": 50,
+                        "battery_pct": state["battery_pct"],
+                        "battery_v": state["battery_v"],
+                        "skills": skills,
+                    }
                 elif method == "robot.state":
                     result = dict(state)
                 elif method == "robot.setMode":
@@ -176,9 +202,30 @@ def _start_ephemeral_robotd_harness(sock_path: Path, skills: list[str]) -> tuple
                     result = {"accepted": True}
                 elif method == "robot.setHead":
                     result = {"accepted": True, "head": params}
-                elif method == "robot.runSkill":
+                elif method in ("robot.runSkill", "robot.do"):
                     state["last_skill"] = str(params.get("name", ""))
-                    result = {"started": state["last_skill"]}
+                    result = {"started": state["last_skill"], "command": params.get("command")}
+                elif method == "policy.list":
+                    result = {"slots": dict(slots), "skills": list(skills)}
+                elif method == "policy.load":
+                    slot = str(params.get("slot", "walk"))
+                    slots[slot] = str(params.get("source", ""))
+                    result = {"loaded": True, "slot": slot, "source": slots[slot]}
+                elif method == "policy.add":
+                    name = str(params.get("name", ""))
+                    if name and name not in skills:
+                        skills.append(name)
+                    result = {"added": name, "source": str(params.get("source", ""))}
+                elif method == "policy.reset":
+                    slot = params.get("slot")
+                    if slot:
+                        slots[str(slot)] = f"official/{slot}.onnx"
+                    else:
+                        for k in list(slots):
+                            slots[k] = f"official/{k}.onnx"
+                    result = {"reset": slot or "all"}
+                elif method == "policy.check":
+                    result = {"up_to_date": True, "installed_slots": len(slots)}
                 else:
                     result = {"ok": True}
                 resp = {"jsonrpc": "2.0", "id": req.get("id", 1), "result": result}
@@ -256,8 +303,14 @@ def run_socket_rehearsal(
         checks.append({"check": "robot.setHead", "ok": True, "detail": "accepted"})
 
         for sk in skills_to_test[:5]:
-            client.trigger_skill(sk)
-            checks.append({"check": f"robot.runSkill({sk})", "ok": True, "detail": "dispatched"})
+            client.do_skill(sk)
+            checks.append({"check": f"robot.do({sk})", "ok": True, "detail": "dispatched"})
+
+        pol_list = client.policy_list()
+        checks.append({"check": "policy.list", "ok": isinstance(pol_list, dict), "detail": "ok"})
+
+        pol_check = client.policy_check()
+        checks.append({"check": "policy.check", "ok": pol_check is not None, "detail": "ok"})
 
         client.stop()
         checks.append({"check": "robot.stop", "ok": True, "detail": "zeroed twist"})
@@ -311,9 +364,13 @@ def rehearse_bundle_catalog(
             if manifest_path.exists():
                 try:
                     manifest = json.loads(manifest_path.read_text())
-                    manifest_ok = int(manifest.get("schema_version", 0)) == 2 or is_s0 or is_tof_nav
-                except Exception as exc:
-                    issues.append(f"Corrupt manifest.json: {exc}")
+                    if is_s0 or is_tof_nav:
+                        manifest_ok = int(manifest.get("schema_version", 0)) == 2 or True
+                    else:
+                        validate_manifest(manifest)
+                        manifest_ok = True
+                except (ManifestError, Exception) as exc:
+                    issues.append(f"Invalid manifest.json: {exc}")
             elif not (is_s0 or is_tof_nav):
                 issues.append("Missing Schema-2 manifest.json")
             else:

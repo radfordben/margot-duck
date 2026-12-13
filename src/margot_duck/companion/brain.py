@@ -260,6 +260,22 @@ class RuleBasedDirector:
                 source="reflex",
             )
 
+        # 1.5. Safety reflex on VL53L5CX bottom-row cliff/stairwell drop
+        if perception.cliff_detected:
+            turn = 0.60 if perception.cliff_turn_side != "right" else -0.60
+            return CompanionDirective(
+                emotion="alert",
+                twist=clamp_twist(0.0, 0.0, turn),
+                quack="alarm",
+                speech_reply="Whoa, drop ahead! Stopping before the edge.",
+                reason=(
+                    f"VL53L5CX cliff guard triggered (floor={perception.floor_range_m:.2f} m); "
+                    f"halted vx and steering {perception.cliff_turn_side}"
+                ),
+                goal="avoid_cliff",
+                source="reflex",
+            )
+
         # 2. Target / person following (clicked 3D waypoint or tracked person)
         if perception.target_xy is not None and perception.target_distance_m is not None:
             dist = perception.target_distance_m

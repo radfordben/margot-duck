@@ -92,6 +92,9 @@ class PerceptionFrame:
     target_distance_m: float | None = None
     target_bearing_rad: float | None = None
     tof_flat: tuple[float, ...] | None = None
+    cliff_detected: bool = False
+    floor_range_m: float = 0.66
+    cliff_turn_side: Literal["left", "right", "none"] = "none"
 
     @classmethod
     def from_sim_telemetry(
@@ -109,6 +112,9 @@ class PerceptionFrame:
         nearest = 4.0
         clear_side: Literal["center", "left", "right"] = "center"
         tof_flat: tuple[float, ...] | None = None
+        cliff_detected = False
+        floor_range_m = 0.66
+        cliff_turn_side: Literal["left", "right", "none"] = "none"
         if tof_grid is not None:
             arr = np.asarray(tof_grid, dtype=np.float32)
             if arr.shape == (8, 8):
@@ -121,6 +127,16 @@ class PerceptionFrame:
                 if center_d < 0.45:
                     clear_side = "left" if left_d >= right_d else "right"
                 tof_flat = tuple(float(v) for v in arr.reshape(-1))
+                # Bottom row 7 drop/cliff guard (flat floor ~0.64-0.69 m)
+                row7_center = arr[7, 1:7]
+                valid_floor = row7_center[row7_center > 0.05]
+                if valid_floor.size > 0:
+                    floor_range_m = float(np.median(valid_floor))
+                    if int(np.sum(valid_floor > 1.15)) >= 3:
+                        cliff_detected = True
+                        left_fl = float(np.mean(arr[7, 0:3]))
+                        right_fl = float(np.mean(arr[7, 5:8]))
+                        cliff_turn_side = "left" if left_fl <= right_fl else "right"
 
         dist_m: float | None = None
         bearing_rad: float | None = None
@@ -148,6 +164,9 @@ class PerceptionFrame:
             target_distance_m=round(dist_m, 3) if dist_m is not None else None,
             target_bearing_rad=round(bearing_rad, 3) if bearing_rad is not None else None,
             tof_flat=tof_flat,
+            cliff_detected=cliff_detected,
+            floor_range_m=round(floor_range_m, 3),
+            cliff_turn_side=cliff_turn_side,
         )
 
 

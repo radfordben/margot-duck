@@ -339,7 +339,7 @@ class SimDuckTransport:
 
     name = "sim"
 
-    def __init__(self, *, backlash: bool = True) -> None:
+    def __init__(self, *, backlash: bool = True, enable_gl_camera: bool | None = None) -> None:
         from margot_duck.envs.skill_env import MicroDuckSkillEnv
         from margot_duck.physics.tof import ToFConfig, VL53L5CXSensor
 
@@ -349,6 +349,11 @@ class SimDuckTransport:
         if walk_onnx is None:
             raise FileNotFoundError("velstand-colab/policy.onnx required for sim transport")
         self.slots["walk"] = str(walk_onnx.relative_to(REPO_ROOT))
+
+        if enable_gl_camera is None:
+            self.enable_gl_camera = os.environ.get("MARGOT_MCP_GL_CAMERA", "").lower() in ("1", "true", "yes")
+        else:
+            self.enable_gl_camera = bool(enable_gl_camera)
 
         self.env = MicroDuckSkillEnv(skill="velstand", backlash=backlash, use_bam=True, dr_preset="none")
         self.obs, _ = self.env.reset(seed=7)
@@ -429,14 +434,9 @@ class SimDuckTransport:
         return self.tof.read(self.env.data, float(self.env.data.time), force=True)
 
     def camera_png(self, view: str = "follow") -> bytes:
-        # Only initialize MuJoCo OpenGL renderer when a display or offscreen GL backend is configured;
-        # calling mujoco.Renderer on headless Linux without EGL/OSMesa can hang GLFW init.
-        has_gl = (
-            not sys.platform.startswith("linux")
-            or bool(os.environ.get("DISPLAY"))
-            or os.environ.get("MUJOCO_GL", "").lower() in ("egl", "osmesa")
-        )
-        if has_gl:
+        # Use 3D OpenGL MuJoCo Renderer when explicitly enabled (opt-in via MARGOT_MCP_GL_CAMERA=1
+        # or enable_gl_camera=True) to avoid EGL/Mesa deadlocks in headless multi-thread servers/CI.
+        if self.enable_gl_camera:
             try:
                 import mujoco
 

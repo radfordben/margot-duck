@@ -67,7 +67,9 @@ def _stage_wasm_simulator(custom_items: list[dict]) -> dict[str, int]:
     runtime_copied = 0
     for src in runtime_sources:
         if src.exists():
-            shutil.copy2(src, runtime_dir / src.name)
+            dst = runtime_dir / src.name
+            shutil.copyfile(src, dst)
+            dst.chmod(0o644)
             runtime_copied += 1
 
     # Stage robot XML + ball XML + exact referenced STLs

@@ -429,28 +429,58 @@ class SimDuckTransport:
         return self.tof.read(self.env.data, float(self.env.data.time), force=True)
 
     def camera_png(self, view: str = "follow") -> bytes:
-        import mujoco
+        # Only initialize MuJoCo OpenGL renderer when a display or offscreen GL backend is configured;
+        # calling mujoco.Renderer on headless Linux without EGL/OSMesa can hang GLFW init.
+        has_gl = (
+            not sys.platform.startswith("linux")
+            or bool(os.environ.get("DISPLAY"))
+            or os.environ.get("MUJOCO_GL", "").lower() in ("egl", "osmesa")
+        )
+        if has_gl:
+            try:
+                import mujoco
 
-        from margot_duck.deployment.renderer import _configure_headless_gl
+                renderer = mujoco.Renderer(self.env.model, height=240, width=320)
+                cam = mujoco.MjvCamera()
+                pos = self.env.data.qpos[:3].copy()
+                cam.lookat[:] = [float(pos[0]), float(pos[1]), 0.14]
+                if view == "front":
+                    cam.azimuth, cam.elevation, cam.distance = 0.0, -12.0, 0.55
+                elif view == "side":
+                    cam.azimuth, cam.elevation, cam.distance = 90.0, -12.0, 0.55
+                elif view == "top":
+                    cam.azimuth, cam.elevation, cam.distance = 90.0, -75.0, 0.75
+                else:
+                    cam.azimuth, cam.elevation, cam.distance = 135.0, -18.0, 0.62
+                renderer.update_scene(self.env.data, camera=cam)
+                rgb = renderer.render()
+                renderer.close()
+                buf = io.BytesIO()
+                Image.fromarray(rgb).save(buf, format="PNG")
+                return buf.getvalue()
+            except Exception:
+                pass
 
-        _configure_headless_gl()
-        renderer = mujoco.Renderer(self.env.model, height=240, width=320)
-        cam = mujoco.MjvCamera()
-        pos = self.env.data.qpos[:3].copy()
-        cam.lookat[:] = [float(pos[0]), float(pos[1]), 0.14]
-        if view == "front":
-            cam.azimuth, cam.elevation, cam.distance = 0.0, -12.0, 0.55
-        elif view == "side":
-            cam.azimuth, cam.elevation, cam.distance = 90.0, -12.0, 0.55
-        elif view == "top":
-            cam.azimuth, cam.elevation, cam.distance = 90.0, -75.0, 0.75
-        else:
-            cam.azimuth, cam.elevation, cam.distance = 135.0, -18.0, 0.62
-        renderer.update_scene(self.env.data, camera=cam)
-        rgb = renderer.render()
-        renderer.close()
+        # Fast software PNG fallback (8x8 ToF depth visualization + policy telemetry)
+        tof = self.tof_grid()
+        img = Image.new("RGB", (320, 240), (16, 22, 34))
+        if tof is not None and tof.shape == (8, 8):
+            from PIL import ImageDraw
+
+            draw = ImageDraw.Draw(img)
+            for r in range(8):
+                for c in range(8):
+                    d = float(np.clip(tof[r, c] / 4.0, 0.0, 1.0))
+                    col = (int(240 * (1.0 - d)), int(180 * d + 40), int(120 * d + 60))
+                    x0, y0 = 80 + c * 20, 40 + r * 20
+                    draw.rectangle([x0, y0, x0 + 18, y0 + 18], fill=col)
+            draw.text(
+                (12, 12),
+                f"{self._active_policy} | z={float(self.env.data.qpos[2]):.3f}m | tilt={self._tilt_deg():.1f}deg",
+                fill=(230, 240, 255),
+            )
         buf = io.BytesIO()
-        Image.fromarray(rgb).save(buf, format="PNG")
+        img.save(buf, format="PNG")
         return buf.getvalue()
 
     def policy_list(self) -> dict[str, Any]:

@@ -260,8 +260,8 @@ export class MargotWasmSimulator {
     this.renderer = renderer;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0b121c);
-    scene.fog = new THREE.Fog(0x0b121c, 2.2, 6.5);
+    scene.background = new THREE.Color(0x11151b);
+    scene.fog = new THREE.Fog(0x11151b, 2.2, 6.5);
     this.scene = scene;
 
     // Keep Z-up so MuJoCo coordinates map 1:1 with zero axis swizzling
@@ -286,11 +286,12 @@ export class MargotWasmSimulator {
     this.controls = controls;
 
     // Studio lighting
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.95);
+    const hemi = new THREE.HemisphereLight(0xf3f6fa, 0x20252e, 0.95);
     hemi.position.set(0, 0, 2);
     scene.add(hemi);
+    this.hemiLight = hemi;
 
-    const key = new THREE.DirectionalLight(0xffffff, 1.55);
+    const key = new THREE.DirectionalLight(0xfffaf2, 1.55);
     key.position.set(1.2, -1.0, 2.2);
     key.castShadow = !isSoftwareGl;
     key.shadow.mapSize.set(512, 512);
@@ -304,15 +305,18 @@ export class MargotWasmSimulator {
     key.shadow.bias = -0.0005;
     scene.add(key);
 
-    const rim = new THREE.DirectionalLight(0xf59e0b, 0.45);
+    const rim = new THREE.DirectionalLight(0xe6922e, 0.45);
     rim.position.set(-1.1, 1.2, 0.8);
     scene.add(rim);
 
     // Subtle ground grid on Z = 0.0005
-    const grid = new THREE.GridHelper(6, 30, 0x334155, 0x1e293b);
+    const grid = new THREE.GridHelper(6, 30, 0x333c48, 0x222831);
     grid.rotation.x = Math.PI / 2;
     grid.position.z = 0.0005;
     scene.add(grid);
+    this.grid = grid;
+
+    this.applyTheme(document.documentElement.dataset.theme || "dark");
 
     const ro = new ResizeObserver(() => {
       if (!this.renderer || !this.camera) return;
@@ -324,6 +328,35 @@ export class MargotWasmSimulator {
     });
     ro.observe(container);
     this.resizeObserver = ro;
+  }
+
+  applyTheme(theme) {
+    if (!this.scene) return;
+    const isLight = theme === "light";
+    const bgHex = isLight ? 0xe9e5dc : 0x11151b;
+    this.scene.background = new THREE.Color(bgHex);
+    this.scene.fog = new THREE.Fog(bgHex, 2.4, 7.0);
+    if (this.hemiLight) {
+      this.hemiLight.color.setHex(isLight ? 0xffffff : 0xf3f6fa);
+      this.hemiLight.groundColor.setHex(isLight ? 0xd2ccc0 : 0x20252e);
+      this.hemiLight.intensity = isLight ? 1.05 : 0.95;
+    }
+    if (this.grid) {
+      this.scene.remove(this.grid);
+      const grid = new THREE.GridHelper(
+        6,
+        30,
+        isLight ? 0xb5aea2 : 0x333c48,
+        isLight ? 0xd8d3c9 : 0x222831,
+      );
+      grid.rotation.x = Math.PI / 2;
+      grid.position.z = 0.0005;
+      this.scene.add(grid);
+      this.grid = grid;
+    }
+    if (!this.running && this.renderer && this.camera) {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   _buildSceneGeoms() {

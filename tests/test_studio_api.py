@@ -32,6 +32,24 @@ def test_studio_static_and_metadata_endpoints() -> None:
     assert r_rewards.status_code == 200
     assert len(r_rewards.json()) >= 20
 
+    # Modular ES static assets & path traversal guard
+    for asset in ("styles.css", "app.js", "js/api.js", "js/scene3d.js", "js/joystick.js", "js/charts.js", "js/palette.js"):
+        r_asset = client.get(f"/static/{asset}")
+        assert r_asset.status_code == 200, f"Missing static asset: {asset}"
+    assert client.get("/static/../server.py").status_code == 404
+
+    # Official MicroDuck Arena 5-seed scores & Hugging Face fleet plan
+    r_arena = client.get("/api/arena/scores")
+    assert r_arena.status_code == 200
+    assert "results" in r_arena.json()
+
+    r_fleet = client.get("/api/fleet/plan?hf_user=radfordben")
+    assert r_fleet.status_code == 200
+    fleet_data = r_fleet.json()
+    assert fleet_data["hf_user"] == "radfordben"
+    assert "bundles" in fleet_data and isinstance(fleet_data["bundles"], list)
+    assert "publish-fleet" in fleet_data["push_command"]
+
 
 @pytest.mark.upstream
 @pytest.mark.skipif(not HAS_UPSTREAM, reason="Run ./scripts/setup.sh first")

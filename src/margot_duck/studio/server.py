@@ -560,7 +560,7 @@ class _StudioSimEngine:
         return frame
 
     def describe_scene_meshes(self) -> list[dict[str, Any]]:
-        """Return visual mesh metadata per body so Three.js can render the real MicroDuck STLs."""
+        """Return visual mesh metadata per body so Three.js renders authentic MicroDuck STLs."""
         with self._lock:
             m = self.env.model
             entries: list[dict[str, Any]] = []
@@ -575,13 +575,27 @@ class _StudioSimEngine:
                 mesh_name = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, mesh_id) or ""
                 bid = int(m.geom_bodyid[gid])
                 bname = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, bid) or f"body_{bid}"
-                rgba = m.geom_rgba[gid].tolist()
+
+                # MuJoCo compiles raw STL vertices via v_mj = R_m^T (v_stl - mesh_pos),
+                # so v_body = geom_pos + R_g R_m^T (v_stl - mesh_pos)
+                #           = (geom_pos - R_eff mesh_pos) + R_eff v_stl.
+                q_g = m.geom_quat[gid]
+                q_m = m.mesh_quat[mesh_id]
+                q_m_inv = np.array([q_m[0], -q_m[1], -q_m[2], -q_m[3]], dtype=np.float64)
+                q_eff = np.zeros(4, dtype=np.float64)
+                mujoco.mju_mulQuat(q_eff, q_g, q_m_inv)
+                rot_eff = np.zeros(9, dtype=np.float64)
+                mujoco.mju_quat2Mat(rot_eff, q_eff)
+                pos_eff = m.geom_pos[gid] - rot_eff.reshape(3, 3) @ m.mesh_pos[mesh_id]
+
+                mat_id = int(m.geom_matid[gid])
+                rgba = m.mat_rgba[mat_id].tolist() if mat_id >= 0 else m.geom_rgba[gid].tolist()
                 entries.append(
                     {
                         "body": bname,
                         "mesh": mesh_name,
-                        "pos": np.round(m.geom_pos[gid], 5).tolist(),
-                        "quat": np.round(m.geom_quat[gid], 5).tolist(),
+                        "pos": np.round(pos_eff, 5).tolist(),
+                        "quat": np.round(q_eff, 5).tolist(),
                         "rgba": [round(float(c), 3) for c in rgba],
                     }
                 )
@@ -703,7 +717,7 @@ def _discover_policies() -> list[dict[str, str]]:
 
 def create_app(initial_policy: Path | None = None, backlash: bool = False) -> FastAPI:
     """Build the FastAPI MargotDuck Hub application (also testable via httpx TestClient)."""
-    app = FastAPI(title="MargotDuck Hub", version="3.0.0")
+    app = FastAPI(title="MargotDuck Hub", version="4.0.0")
     engine_holder: dict[str, _StudioSimEngine | None] = {"engine": None}
     eval_jobs: dict[str, dict[str, Any]] = {}
     eval_lock = threading.Lock()
@@ -719,12 +733,16 @@ def create_app(initial_policy: Path | None = None, backlash: bool = False) -> Fa
     def index() -> HTMLResponse:
         return HTMLResponse((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
 
-    @app.get("/static/{filename}")
-    def static_file(filename: str) -> FileResponse:
-        safe = Path(filename).name
-        target = STATIC_DIR / safe
-        if not target.exists():
-            raise HTTPException(status_code=404, detail=f"Static asset not found: {safe}")
+    @app.get("/static/{filepath:path}")
+    def static_file(filepath: str) -> FileResponse:
+        static_root = STATIC_DIR.resolve()
+        target = (static_root / filepath).resolve()
+        try:
+            target.relative_to(static_root)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Invalid static path") from exc
+        if not target.exists() or not target.is_file():
+            raise HTTPException(status_code=404, detail=f"Static asset not found: {filepath}")
         return FileResponse(target)
 
     @app.get("/api/health")
@@ -732,7 +750,7 @@ def create_app(initial_policy: Path | None = None, backlash: bool = False) -> Fa
         return {
             "status": "ok",
             "app": "MargotDuck Hub",
-            "version": "3.0.0",
+            "version": "4.0.0",
             "policies_found": len(_discover_policies()),
             "skills_registered": len(list_skills()),
             "s0_emotions": len(EMOTION_SPECS),
@@ -755,6 +773,39 @@ def create_app(initial_policy: Path | None = None, backlash: bool = False) -> Fa
             "hardware": hw,
             "sim_loaded": engine_holder["engine"] is not None,
         }
+
+    @app.get("/api/arena/scores")
+    def api_arena_scores() -> dict[str, Any]:
+        arena_path = REPO_ROOT / "policies" / "custom" / "arena_scores.json"
+        if not arena_path.exists():
+            return {"scorer": None, "platform": None, "results": []}
+        try:
+            return json.loads(arena_path.read_text(encoding="utf-8"))
+        except Exception:
+            return {"scorer": None, "platform": None, "results": []}
+
+    fleet_plan_cache: dict[str, dict[str, Any]] = {}
+
+    @app.get("/api/fleet/plan")
+    def api_fleet_plan(hf_user: str = "radfordben", refresh: bool = False) -> dict[str, Any]:
+        with eval_lock:
+            cached = fleet_plan_cache.get(hf_user)
+        if cached is not None and not refresh:
+            return cached
+
+        from margot_duck.deployment.fleet_publish import publish_fleet
+
+        rep = publish_fleet(hf_user=hf_user, push=False)
+        payload = {
+            "hf_user": rep.hf_user,
+            "ready_count": rep.ready_count,
+            "total_count": len(rep.plans),
+            "push_command": f"HF_TOKEN=hf_... uv run margot publish-fleet --hf-user {rep.hf_user} --push",
+            "bundles": [asdict(p) for p in rep.plans],
+        }
+        with eval_lock:
+            fleet_plan_cache[hf_user] = payload
+        return payload
 
     @app.get("/api/policies/catalog")
     def api_policies_catalog() -> list[dict[str, Any]]:

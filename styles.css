@@ -1,41 +1,42 @@
 /* ==========================================================================
-   MargotDuck Skill Portal — Tactile Robotics Atelier Design System (v4.0)
-   Harmonized with MargotDuck Hub: Warm Obsidian Studio & Ceramic Daylight
+   MargotDuck Skill Portal — Juice-1 Industrial Hardware Instrument System
+   Harmonized with MargotDuck Hub v4.1: Warm Graphite & Ceramic Daylight
    ========================================================================== */
 
 :root {
   color-scheme: dark;
-  --bg: #0f1114;
-  --bg-subtle: #13161b;
-  --surface: #171b21;
-  --surface-2: #1f242c;
-  --surface-3: #282e38;
-  --border: rgba(255, 255, 255, 0.085);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --hairline-top: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --bg: #111015;
+  --bg-subtle: #15141a;
+  --surface: #1b1a1f;
+  --surface-2: #24232a;
+  --surface-3: #2a2932;
+  --border: #2d2c32;
+  --border-strong: #38373e;
+  --hairline-top: inset 0 1px 0 rgba(255, 255, 255, 0.045);
 
-  --text: #f2f4f7;
-  --text-secondary: #b4bcc8;
-  --muted: #7c8696;
+  --text: #f4f3f5;
+  --text-secondary: #a7a4ad;
+  --muted: #8b8280;
 
-  --accent: #e6922e;
-  --accent-hover: #f2a444;
-  --accent-ink: #14110e;
-  --accent-soft: rgba(230, 146, 46, 0.14);
+  --accent: #f59e0b;
+  --accent-hover: #d97706;
+  --accent-ink: #111015;
+  --accent-border: #92400e;
+  --accent-soft: rgba(245, 158, 11, 0.12);
 
-  --ok: #34c77b;
-  --ok-soft: rgba(52, 199, 123, 0.14);
-  --warn: #e6922e;
-  --warn-soft: rgba(230, 146, 46, 0.15);
-  --fail: #e55d54;
-  --fail-soft: rgba(229, 93, 84, 0.15);
+  --ok: #22c55e;
+  --ok-soft: rgba(22, 163, 74, 0.14);
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --fail: #f87171;
+  --fail-soft: rgba(220, 38, 38, 0.14);
 
-  --stage-bg: #11151b;
-  --code-bg: #0c0f13;
-  --radius: 12px;
-  --radius-sm: 8px;
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
-  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
+  --stage-bg: #111015;
+  --code-bg: #15141a;
+  --radius: 8px;
+  --radius-sm: 5px;
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.42);
+  --shadow-md: 0 12px 32px rgba(8, 7, 10, 0.58);
 
   --font-display: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
   --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
@@ -44,35 +45,36 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f3f1ec;
-  --bg-subtle: #ebe7df;
-  --surface: #ffffff;
-  --surface-2: #f6f4ef;
-  --surface-3: #e8e4db;
-  --border: rgba(23, 25, 28, 0.1);
-  --border-strong: rgba(23, 25, 28, 0.2);
+  --bg: #edece8;
+  --bg-subtle: #e5e4df;
+  --surface: #f7f6f3;
+  --surface-2: #ffffff;
+  --surface-3: #eae9e4;
+  --border: #d8d6d0;
+  --border-strong: #c5c2ba;
   --hairline-top: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 
-  --text: #16181c;
-  --text-secondary: #48505c;
-  --muted: #6c7583;
+  --text: #161519;
+  --text-secondary: #4c4a52;
+  --muted: #6c6765;
 
-  --accent: #d47a14;
-  --accent-hover: #be6b0e;
+  --accent: #d97706;
+  --accent-hover: #b45309;
   --accent-ink: #ffffff;
-  --accent-soft: rgba(212, 122, 20, 0.12);
+  --accent-border: #d97706;
+  --accent-soft: rgba(217, 119, 6, 0.12);
 
-  --ok: #1d9a5a;
-  --ok-soft: rgba(29, 154, 90, 0.12);
-  --warn: #c97310;
-  --warn-soft: rgba(201, 115, 16, 0.13);
-  --fail: #d1433a;
-  --fail-soft: rgba(209, 67, 58, 0.12);
+  --ok: #15803d;
+  --ok-soft: rgba(22, 163, 74, 0.12);
+  --warn: #b45309;
+  --warn-soft: rgba(217, 119, 6, 0.13);
+  --fail: #dc2626;
+  --fail-soft: rgba(220, 38, 38, 0.1);
 
-  --stage-bg: #e9e5dc;
-  --code-bg: #f6f4ef;
-  --shadow-sm: 0 2px 8px rgba(23, 25, 28, 0.06);
-  --shadow-md: 0 12px 28px rgba(23, 25, 28, 0.1);
+  --stage-bg: #edece8;
+  --code-bg: #e5e4df;
+  --shadow-sm: 0 1px 3px rgba(22, 21, 25, 0.08);
+  --shadow-md: 0 10px 28px rgba(22, 21, 25, 0.1);
 }
 
 *,
@@ -388,8 +390,9 @@ input:focus-visible {
 }
 
 .badge {
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid transparent;
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.03em;
@@ -398,16 +401,19 @@ input:focus-visible {
 
 .badge-pass {
   background: var(--ok-soft);
+  border-color: rgba(22, 163, 74, 0.36);
   color: var(--ok);
 }
 
 .badge-warn {
   background: var(--warn-soft);
+  border-color: var(--accent-border);
   color: var(--warn);
 }
 
 .badge-fail {
   background: var(--fail-soft);
+  border-color: rgba(220, 38, 38, 0.36);
   color: var(--fail);
 }
 

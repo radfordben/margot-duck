@@ -1,14 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="obsidian">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark light" />
-  <title>MargotDuck Skill Portal | MicroDuck RL &amp; Live 3D WASM Sim</title>
-  <meta name="description" content="Public MargotDuck MicroDuck RL skill gallery, client-side MuJoCo WASM + ONNX Runtime Web 3D simulator, BAM M6 and MicroDuck Arena scorecards, and Colab training curves." />
+  <title>MargotDuck | MicroDuck RL Lab &amp; Live 3D WASM Sim</title>
+  <meta name="description" content="Ben's personal Pollen Robotics MicroDuck lab portal, client-side MuJoCo WASM + ONNX Runtime Web 3D simulator, BAM M6 and MicroDuck Arena scorecards, and Colab training curves." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Syne:wght@800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
   <script type="importmap">
     {
@@ -19,127 +19,276 @@
   </script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M9 9a4 4 0 1 1 7.6 1.7L20 12l-3.2 1.2A6 6 0 0 1 11 19H7a4 4 0 0 1-3-6.6c1-.9 2.3-.9 3.4-.3" />
-          <circle cx="13.2" cy="8.2" r="0.9" fill="currentColor" stroke="none" />
-        </svg>
-      </span>
-      <div>
-        <h1>MargotDuck Skill Portal</h1>
-        <p class="subtitle">Pollen Robotics MicroDuck · BAM M6 + ±1° Backlash · 50 Hz ONNX · Browser MuJoCo WASM</p>
-      </div>
+  <!-- ======================================================================
+       HEADER / INSTRUMENT BAR
+       ====================================================================== -->
+  <header class="app-header">
+    <div class="brand-cell">
+      <button class="brand-mark" data-nav="overview" type="button">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>MargotDuck</span>
+      </button>
+      <span class="brand-sub">Pollen Robotics MicroDuck · BAM M6 + ±1° Backlash · 50 Hz ONNX · Browser MuJoCo WASM</span>
     </div>
-    <div class="auth-bar">
-      <button type="button" class="btn btn-sm" id="btn-theme-toggle" title="Switch Warm Obsidian Studio / Ceramic Daylight">Daylight</button>
-      <span class="status-pill" id="firebase-status">Static Mode</span>
-      <button type="button" class="btn btn-primary" id="btn-auth" hidden>Sign in with Google</button>
+
+    <nav class="app-nav" role="tablist" aria-label="Portal views">
+      <button class="nav-btn is-active" role="tab" id="tab-overview" data-nav="overview" aria-selected="true" aria-controls="view-overview" type="button">Bench</button>
+      <button class="nav-btn" role="tab" id="tab-skills" data-nav="skills" aria-selected="false" aria-controls="view-skills" tabindex="-1" type="button">Skills <span class="nav-count" id="nav-count-skills">16</span></button>
+      <button class="nav-btn" role="tab" id="tab-sim" data-nav="sim" aria-selected="false" aria-controls="view-sim" tabindex="-1" type="button">Live 3D Sim</button>
+      <button class="nav-btn" role="tab" id="tab-curves" data-nav="curves" aria-selected="false" aria-controls="view-curves" tabindex="-1" type="button">Curves <span class="nav-count" id="nav-count-runs">25</span></button>
+      <button class="nav-btn" role="tab" id="tab-fleet" data-nav="fleet" aria-selected="false" aria-controls="view-fleet" tabindex="-1" type="button">Fleet &amp; Arena</button>
+    </nav>
+
+    <div class="header-controls">
+      <div class="theme-switch" role="group" aria-label="Theme switcher">
+        <button class="theme-seg is-active" id="btn-theme-obsidian" data-set-theme="obsidian" type="button">Obsidian</button>
+        <button class="theme-seg" id="btn-theme-daylight" data-set-theme="daylight" type="button">Daylight</button>
+      </div>
+      <div class="status-pill">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="firebase-status">Static Mode</span>
+      </div>
+      <button class="signin-btn" id="btn-auth" type="button" hidden>
+        <span>Sign in</span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+      </button>
     </div>
   </header>
 
-  <main class="container">
-    <section class="kpi-strip" aria-label="Fleet summary">
-      <div class="kpi-card">
-        <span class="kpi-label">Acquired Skills</span>
-        <strong class="kpi-value" id="kpi-skills">-</strong>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">Hardware Ready</span>
-        <strong class="kpi-value" id="kpi-ready">-</strong>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">Training Runs</span>
-        <strong class="kpi-value" id="kpi-runs">-</strong>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">RPC Rehearsal</span>
-        <strong class="kpi-value" id="kpi-rpc">-</strong>
-      </div>
-    </section>
+  <main class="app-main">
+    <!-- ====================================================================
+         VIEW 1: BENCH OVERVIEW & EDITORIAL HARDWARE HERO
+         ==================================================================== -->
+    <section class="view-panel is-active" id="view-overview" role="tabpanel" aria-labelledby="tab-overview">
+      <div class="hero-bench">
+        <svg class="hero-traces" viewBox="0 0 1440 720" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">
+          <path d="M-20 84 H420 L460 124 V240" stroke="#f2531b" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" opacity="0.22"/>
+          <path d="M980 -10 V140 L1040 200 H1460" stroke="#f2531b" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" opacity="0.22"/>
+          <path d="M220 0 V180 L260 220 V420" stroke="#f2531b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
+          <circle cx="260" cy="420" r="7" fill="#f2531b" opacity="0.45"/>
+          <path d="M1180 490 H980 L940 450 V310" stroke="#f2531b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
+          <circle cx="940" cy="310" r="7" fill="#f2531b" opacity="0.45"/>
+        </svg>
 
-    <nav class="tab-bar" role="tablist" aria-label="Portal sections">
-      <button type="button" class="tab-btn active" role="tab" id="tab-skills" aria-selected="true" aria-controls="panel-skills">Skill Gallery</button>
-      <button type="button" class="tab-btn" role="tab" id="tab-sim" aria-selected="false" aria-controls="panel-sim" tabindex="-1">Live 3D Sim (WASM)</button>
-      <button type="button" class="tab-btn" role="tab" id="tab-curves" aria-selected="false" aria-controls="panel-curves" tabindex="-1">Training Curves</button>
-      <button type="button" class="tab-btn" role="tab" id="tab-fleet" aria-selected="false" aria-controls="panel-fleet" tabindex="-1">Fleet &amp; Arena</button>
-    </nav>
-
-    <section id="panel-skills" role="tabpanel" aria-labelledby="tab-skills">
-      <div class="toolbar">
-        <div class="filter-group" role="group" aria-label="Filter skills">
-          <button type="button" class="btn btn-sm active" data-filter="all" aria-pressed="true">All Skills</button>
-          <button type="button" class="btn btn-sm" data-filter="pass" aria-pressed="false">PASS Only</button>
-          <button type="button" class="btn btn-sm" data-filter="s0" aria-pressed="false">S0 21-Emotion</button>
-        </div>
-        <span class="hint">Videos auto-play on scroll. Launch any passing 61D skill directly in the browser 3D MuJoCo simulator.</span>
-      </div>
-      <div class="skill-grid" id="skill-grid"></div>
-    </section>
-
-    <section id="panel-sim" role="tabpanel" aria-labelledby="tab-sim" hidden>
-      <div class="panel-card">
-        <div class="panel-head">
-          <div>
-            <h2>Client-Side 3D MuJoCo WASM + ONNX Runtime Web</h2>
-            <p class="hint">Runs real 200 Hz MuJoCo physics and 50 Hz ONNX neural policies locally in your browser with zero server.</p>
+        <div class="hero-inner">
+          <div class="hero-left">
+            <h1 class="hero-wordmark">MargotDuck</h1>
+            <p class="hero-spec-tag">
+              Pollen Robotics MicroDuck<br />
+              BAM M6 + ±1° Backlash · 50 Hz ONNX<br />
+              200 Hz Browser MuJoCo WASM
+            </p>
           </div>
-          <span class="status-pill" id="sim-status">Idle (on-demand download)</span>
+
+          <div class="hero-cutout-wrap">
+            <img
+              class="hero-cutout"
+              src="./margot-hero.webp"
+              alt="Margot, the Pollen Robotics MicroDuck bipedal desk robot in ivory shell, orange beak and feet, golden camera eye ring, and charcoal XL330 servos"
+              width="420"
+              height="640"
+            />
+          </div>
+
+          <div class="hero-right">
+            <p class="hero-intro">
+              Personal robotics lab portal, live browser 3D MuJoCo simulator, and acquired-skill archive. Every policy runs the same 200 Hz physics core and 50 Hz ONNX weights verified for hardware.
+            </p>
+            <div class="hero-cta-row">
+              <button class="btn-primary" data-nav="sim" type="button">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                <span>Launch Live 3D Sim</span>
+              </button>
+              <button class="btn-secondary-hero" data-nav="skills" type="button">
+                <span id="hero-browse-label">Browse 16 Skills</span>
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div class="sim-toolbar">
-          <button type="button" class="btn btn-primary" id="btn-sim-launch">Launch 3D Physics</button>
-          <label for="sel-sim-policy" class="sr-only">Active ONNX policy</label>
-          <select id="sel-sim-policy" disabled></select>
-          <button type="button" class="btn btn-sm" id="btn-sim-pause" disabled>Pause</button>
-          <button type="button" class="btn btn-sm" id="btn-sim-reset" disabled>Reset Duck</button>
-          <button type="button" class="btn btn-sm" id="btn-sim-ball" disabled>Place Ball</button>
-          <button type="button" class="btn btn-sm btn-primary" id="btn-sim-sit" hidden>Command: Stand Up</button>
+        <div class="hero-telemetry">
+          <div class="tele-cell">
+            <span class="tele-label">Acquired Skills</span>
+            <span class="tele-val is-accent" id="kpi-skills">-</span>
+          </div>
+          <div class="tele-cell">
+            <span class="tele-label">Hardware Ready</span>
+            <span class="tele-val" id="kpi-ready">-</span>
+          </div>
+          <div class="tele-cell">
+            <span class="tele-label">Colab GPU Runs</span>
+            <span class="tele-val" id="kpi-runs">-</span>
+          </div>
+          <div class="tele-cell">
+            <span class="tele-label">RPC Rehearsal</span>
+            <span class="tele-val" id="kpi-rpc">-</span>
+          </div>
         </div>
 
-        <div class="sim-chips" id="sim-chips" aria-label="Quick skill hot-swap"></div>
+        <div class="hero-signature" aria-hidden="true">MargotDuck</div>
+      </div>
+
+      <div class="bench-strip">
+        <button class="bench-module" data-nav="skills" type="button">
+          <div>
+            <div class="bench-mod-kicker">01 · Policy Zoo</div>
+            <div class="bench-mod-title">Skill Gallery</div>
+            <div class="bench-mod-meta">16 neural policies · BAM M6 verdicts</div>
+          </div>
+          <span class="bench-mod-link">Open Gallery &rarr;</span>
+        </button>
+
+        <button class="bench-module" data-nav="sim" type="button">
+          <div>
+            <div class="bench-mod-kicker">02 · WebGL 2 WASM</div>
+            <div class="bench-mod-title">Live 3D Physics Sim</div>
+            <div class="bench-mod-meta">200 Hz MuJoCo · 50 Hz ONNX · WASD</div>
+          </div>
+          <span class="bench-mod-link">Launch Bench &rarr;</span>
+        </button>
+
+        <button class="bench-module" data-nav="curves" type="button">
+          <div>
+            <div class="bench-mod-kicker">03 · Telemetry</div>
+            <div class="bench-mod-title">Training Curves</div>
+            <div class="bench-mod-meta">25 Colab T4 runs · 6 metrics</div>
+          </div>
+          <span class="bench-mod-link">Inspect Runs &rarr;</span>
+        </button>
+
+        <button class="bench-module" data-nav="fleet" type="button">
+          <div>
+            <div class="bench-mod-kicker">04 · Arena &amp; HF</div>
+            <div class="bench-mod-title">Fleet &amp; Arena</div>
+            <div class="bench-mod-meta">5-seed leaderboard · Publish CLI</div>
+          </div>
+          <span class="bench-mod-link">View Fleet &rarr;</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         VIEW 2: SKILL GALLERY (16 ACQUIRED SKILLS)
+         ==================================================================== -->
+    <section class="view-panel" id="view-skills" role="tabpanel" aria-labelledby="tab-skills" hidden>
+      <div class="workspace-col">
+        <div class="sec-head">
+          <div class="sec-watermark" aria-hidden="true">SKILL</div>
+          <div class="sec-head-text">
+            <div class="sec-kicker">Skill Gallery</div>
+            <h2 class="sec-title">Acquired Skills &middot; MuJoCo Policy Zoo</h2>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="seg-control" role="group" aria-label="Filter skills">
+            <button class="seg-btn is-active" data-filter="all" aria-pressed="true" type="button">All Skills</button>
+            <button class="seg-btn" data-filter="pass" aria-pressed="false" type="button">PASS Only</button>
+            <button class="seg-btn" data-filter="s0" aria-pressed="false" type="button">S0 21-Emotion</button>
+          </div>
+          <div class="filter-meta" id="skill-count-label">SHOWING 16 &middot; BAM M6 VERDICT</div>
+        </div>
+
+        <div class="skill-grid" id="skill-grid"></div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         VIEW 3: LIVE 3D SIM (CLIENT-SIDE MUJOCO WASM + ONNX RUNTIME WEB)
+         ==================================================================== -->
+    <section class="view-panel" id="view-sim" role="tabpanel" aria-labelledby="tab-sim" hidden>
+      <div class="workspace-col">
+        <div class="sec-head">
+          <div class="sec-watermark" aria-hidden="true">SIM</div>
+          <div class="sec-head-text">
+            <div class="sec-kicker">Live 3D Sim</div>
+            <h2 class="sec-title">Client-Side MuJoCo WASM + ONNX Runtime Web</h2>
+          </div>
+        </div>
 
         <div class="sim-layout">
-          <div class="sim-viewport" id="sim-viewport">
-            <div class="sim-placeholder">
-              <p>Click <strong>Launch 3D Physics</strong> to download MuJoCo WASM, MicroDuck STL meshes, and run our 13 passing ONNX policies live in WebGL 2.</p>
-              <p class="hint">Drag to orbit · Scroll to zoom · WASD or Arrow keys steer walking policies.</p>
+          <div class="sim-stage-wrap">
+            <div class="sim-viewport" id="sim-viewport">
+              <div class="sim-placeholder">
+                <p>Click <strong>Launch 3D Physics</strong> to download MuJoCo WASM, MicroDuck STL meshes, and run 13 passing ONNX policies live in WebGL 2 with zero server.</p>
+                <p class="hint">Drag to orbit · Scroll to zoom · WASD or Arrow keys steer walking policies</p>
+              </div>
+            </div>
+
+            <div class="stage-overlay-top">
+              <div class="stage-badge">
+                <span class="live-pulse" aria-hidden="true"></span>
+                <span id="sim-status">IDLE &middot; ON-DEMAND WASM</span>
+              </div>
+              <label for="sel-sim-policy" class="sr-only">Active ONNX policy</label>
+              <select class="stage-select" id="sel-sim-policy" disabled></select>
+            </div>
+
+            <div class="stage-controls">
+              <button class="stage-btn is-accent" id="btn-sim-launch" type="button">Launch 3D Physics</button>
+              <button class="stage-btn" id="btn-sim-pause" type="button" disabled>Pause</button>
+              <button class="stage-btn" id="btn-sim-reset" type="button" disabled>Reset Duck</button>
+              <button class="stage-btn" id="btn-sim-ball" type="button" disabled>Place Ball</button>
+              <button class="stage-btn is-accent" id="btn-sim-sit" type="button" hidden>Command: Stand Up</button>
             </div>
           </div>
 
-          <aside class="sim-sidebar">
-            <div class="sim-stats">
-              <div class="metric-cell">
-                <span>Sim Time</span>
-                <strong id="sim-stat-time">0.00 s</strong>
+          <aside class="sim-inspector">
+            <div>
+              <div class="insp-kicker">Active Policy</div>
+              <div class="insp-policy-title">
+                <span id="insp-policy-id">VELSTAND-COLAB</span>
+                <span class="new-tag">ONNX</span>
               </div>
-              <div class="metric-cell">
-                <span>Trunk Z</span>
-                <strong id="sim-stat-z">12.0 cm</strong>
-              </div>
-              <div class="metric-cell">
-                <span>Tilt</span>
-                <strong id="sim-stat-tilt">0.0°</strong>
-              </div>
-              <div class="metric-cell">
-                <span>Tick Latency</span>
-                <strong id="sim-stat-perf">-</strong>
+              <p class="insp-policy-desc" id="insp-policy-desc">61D → 14D · 50 Hz client-side ONNX Runtime Web</p>
+            </div>
+
+            <div>
+              <div class="insp-kicker">Quick-Swap Skills (13)</div>
+              <div class="quick-swap-grid" id="sim-chips" aria-label="Quick skill hot-swap"></div>
+            </div>
+
+            <div>
+              <div class="insp-kicker">Live Telemetry</div>
+              <div class="telemetry-grid">
+                <div class="readout-cell">
+                  <span class="readout-lbl">Sim Time</span>
+                  <span class="readout-val" id="sim-stat-time">0.00 s</span>
+                </div>
+                <div class="readout-cell">
+                  <span class="readout-lbl">Trunk Z</span>
+                  <span class="readout-val" id="sim-stat-z">12.0 cm</span>
+                </div>
+                <div class="readout-cell">
+                  <span class="readout-lbl">Tilt</span>
+                  <span class="readout-val" id="sim-stat-tilt">0.0°</span>
+                </div>
+                <div class="readout-cell">
+                  <span class="readout-lbl">Tick Latency</span>
+                  <span class="readout-val" id="sim-stat-perf">-</span>
+                </div>
               </div>
             </div>
 
-            <div class="dpad-box">
-              <span class="kpi-label">Steer Walking Policy (WASD / Arrows)</span>
-              <div class="dpad-grid" role="group" aria-label="Walking direction pad">
-                <button type="button" class="btn btn-sm" data-twist="0.35,0,0.8">Fwd-L</button>
-                <button type="button" class="btn btn-sm" data-twist="0.45,0,0">Forward</button>
-                <button type="button" class="btn btn-sm" data-twist="0.35,0,-0.8">Fwd-R</button>
-                <button type="button" class="btn btn-sm" data-twist="0.1,0,0.9">Turn L</button>
-                <button type="button" class="btn btn-sm" data-twist="0,0,0">Cruise</button>
-                <button type="button" class="btn btn-sm" data-twist="0.1,0,-0.9">Turn R</button>
-                <button type="button" class="btn btn-sm" data-twist="0,0.22,0">Strafe L</button>
-                <button type="button" class="btn btn-sm" data-twist="-0.25,0,0">Back</button>
-                <button type="button" class="btn btn-sm" data-twist="0,-0.22,0">Strafe R</button>
+            <div>
+              <div class="insp-kicker">Direction Pad &middot; WASD / Arrows</div>
+              <div class="dpad-wrap">
+                <div class="dpad-grid" role="group" aria-label="Walking direction pad">
+                  <button class="dpad-btn" data-twist="0.35,0,0.8" type="button" title="Forward Left">&nwarr;</button>
+                  <button class="dpad-btn" data-twist="0.45,0,0" type="button" title="Forward">W</button>
+                  <button class="dpad-btn" data-twist="0.35,0,-0.8" type="button" title="Forward Right">&nearr;</button>
+                  <button class="dpad-btn" data-twist="0.1,0,0.9" type="button" title="Turn Left">A</button>
+                  <button class="dpad-btn dpad-center" data-twist="0,0,0" type="button" title="Cruise / Stop"><span class="dpad-dot"></span></button>
+                  <button class="dpad-btn" data-twist="0.1,0,-0.9" type="button" title="Turn Right">D</button>
+                  <button class="dpad-btn" data-twist="0,0.22,0" type="button" title="Strafe Left">&swarr;</button>
+                  <button class="dpad-btn" data-twist="-0.25,0,0" type="button" title="Reverse">S</button>
+                  <button class="dpad-btn" data-twist="0,-0.22,0" type="button" title="Strafe Right">&searr;</button>
+                </div>
+                <div class="dpad-help">
+                  DRAG STAGE TO ORBIT<br />
+                  HOLD W/A/S/D TO WALK<br />
+                  ZERO-SERVER WASM
+                </div>
               </div>
             </div>
           </aside>
@@ -147,15 +296,27 @@
       </div>
     </section>
 
-    <section id="panel-curves" role="tabpanel" aria-labelledby="tab-curves" hidden>
-      <div class="panel-card">
-        <div class="panel-head">
-          <h2>Colab GPU Training Curves</h2>
-          <div class="curve-controls">
-            <label for="sel-run" class="sr-only">Select training run</label>
-            <select id="sel-run"></select>
-            <label for="sel-metric" class="sr-only">Select metric</label>
-            <select id="sel-metric">
+    <!-- ====================================================================
+         VIEW 4: TRAINING CURVES (25 COLAB GPU RUNS)
+         ==================================================================== -->
+    <section class="view-panel" id="view-curves" role="tabpanel" aria-labelledby="tab-curves" hidden>
+      <div class="workspace-col">
+        <div class="sec-head">
+          <div class="sec-watermark" aria-hidden="true">RUNS</div>
+          <div class="sec-head-text">
+            <div class="sec-kicker">Training Curves</div>
+            <h2 class="sec-title">Colab GPU Learning Curves</h2>
+          </div>
+        </div>
+
+        <div class="curves-controls">
+          <div class="control-group">
+            <label class="control-label" for="sel-run">Colab Run</label>
+            <select class="lab-select" id="sel-run"></select>
+          </div>
+          <div class="control-group">
+            <label class="control-label" for="sel-metric">Metric</label>
+            <select class="lab-select" id="sel-metric">
               <option value="ep_rew_mean">Episode Reward</option>
               <option value="primary_metric">Skill Primary Metric</option>
               <option value="vel_xy_error">Velocity XY Error</option>
@@ -165,68 +326,111 @@
             </select>
           </div>
         </div>
-        <div class="chart-box">
-          <svg id="curve-svg" viewBox="0 0 900 260" preserveAspectRatio="none" role="img" aria-label="Training learning curve"></svg>
+
+        <div class="curves-board">
+          <svg id="curve-svg" viewBox="0 0 900 300" preserveAspectRatio="none" role="img" aria-label="Training learning curve"></svg>
+          <p class="curve-note" id="curve-summary">Select a run to inspect metrics.</p>
         </div>
-        <p class="mono-note" id="curve-summary">Select a run to inspect metrics.</p>
       </div>
     </section>
 
-    <section id="panel-fleet" role="tabpanel" aria-labelledby="tab-fleet" hidden>
-      <div class="panel-card" id="arena-card" hidden>
-        <div class="panel-head">
-          <h2>Official Pollen MicroDuck Arena (5-Seed Scores)</h2>
-          <span class="hint" id="arena-meta">Scored with <code>pollen-robotics/microduck-arena</code></span>
+    <!-- ====================================================================
+         VIEW 5: FLEET & ARENA
+         ==================================================================== -->
+    <section class="view-panel" id="view-fleet" role="tabpanel" aria-labelledby="tab-fleet" hidden>
+      <div class="workspace-col">
+        <div class="sec-head">
+          <div class="sec-watermark" aria-hidden="true">FLEET</div>
+          <div class="sec-head-text">
+            <div class="sec-kicker">Fleet &amp; Arena</div>
+            <h2 class="sec-title">Official Pollen MicroDuck Arena 5-Seed Leaderboard</h2>
+          </div>
         </div>
-        <div class="table-wrap">
-          <table class="data-table" id="arena-table">
-            <thead>
-              <tr>
-                <th scope="col">Bundle</th>
-                <th scope="col">Arena Event</th>
-                <th scope="col">Seeds Finished</th>
-                <th scope="col">5-Seed Score</th>
-                <th scope="col">Best Command vx</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
 
-      <div class="panel-card">
-        <div class="panel-head">
-          <h2>Hardware &amp; Hugging Face Publish Readiness</h2>
-          <span class="hint">Verified by <code>uv run margot duck rehearse</code> and <code>uv run margot publish-fleet</code></span>
+        <div class="fleet-grid">
+          <div class="panel-box" id="arena-card">
+            <div class="panel-head">
+              <span class="panel-title" id="arena-meta">pollen-robotics/microduck-arena@0.7.0</span>
+              <span class="panel-title">5-SEED BENCHMARK</span>
+            </div>
+            <table class="arena-table" id="arena-table">
+              <thead>
+                <tr>
+                  <th scope="col">Bundle</th>
+                  <th scope="col">Event</th>
+                  <th scope="col">Seeds</th>
+                  <th scope="col">5-Seed Time</th>
+                  <th scope="col">Best Vx</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-head">
+              <span class="panel-title">Hardware &amp; Hugging Face Publish Readiness</span>
+            </div>
+            <div class="ready-list">
+              <div class="ready-row">
+                <span>ONNX EXPORT (50 HZ)</span>
+                <span class="ready-status" id="ready-onnx-count">15/16 READY</span>
+                <button class="cmd-chip" data-copy="uv run margot duck rehearse" type="button">Copy</button>
+              </div>
+              <div class="ready-row">
+                <span>MUJOCO XML + BAM M6</span>
+                <span class="ready-status">VERIFIED</span>
+                <button class="cmd-chip" data-copy="uv run --group dev pytest -v -m 'not slow'" type="button">Copy</button>
+              </div>
+              <div class="ready-row">
+                <span>RPC REHEARSAL SUITE</span>
+                <span class="ready-status" id="ready-rpc-status">PASS 14/14</span>
+                <button class="cmd-chip" data-copy="uv run margot duck rehearse --host microduck.local" type="button">Copy</button>
+              </div>
+              <div class="ready-row">
+                <span>HF FLEET BUNDLE</span>
+                <span class="ready-status">SCHEMA-2</span>
+                <button class="cmd-chip" id="btn-copy-fleet-push" type="button">Copy</button>
+              </div>
+            </div>
+            <div class="publish-footer">
+              <div class="cmd-box" data-copy="HF_TOKEN=hf_... uv run margot publish-fleet --hf-user radfordben --push" title="Click to copy fleet push command">
+                HF_TOKEN=hf_... uv run margot publish-fleet --hf-user radfordben --push
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="fleet-push-bar">
-          <code class="code-line">HF_TOKEN=hf_... uv run margot publish-fleet --hf-user radfordben --push</code>
-          <button type="button" class="btn btn-sm" id="btn-copy-fleet-push">Copy Fleet Push</button>
-        </div>
-        <div class="table-wrap">
-          <table class="data-table" id="fleet-table">
-            <thead>
-              <tr>
-                <th scope="col">Bundle</th>
-                <th scope="col">Contract</th>
-                <th scope="col">BAM M6</th>
-                <th scope="col">Hardware</th>
-                <th scope="col">Actions</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
+
+        <div class="panel-box fleet-bundles-box">
+          <div class="panel-head">
+            <span class="panel-title">All Custom Bundles &middot; Hardware &amp; Hugging Face Commands</span>
+            <span class="panel-title">UV RUN MARGOT DUCK REHEARSE</span>
+          </div>
+          <div class="fleet-bundles-wrap">
+            <table class="arena-table" id="fleet-table">
+              <thead>
+                <tr>
+                  <th scope="col">Bundle</th>
+                  <th scope="col">Contract</th>
+                  <th scope="col">BAM M6</th>
+                  <th scope="col">Hardware</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
   </main>
 
   <dialog id="skill-dialog" closedby="any" aria-labelledby="dialog-title">
-    <div class="dialog-card">
-      <div class="panel-head">
-        <h2 id="dialog-title">Skill Inspector</h2>
+    <div class="modal-card">
+      <div class="modal-top">
+        <h2 class="skill-id" id="dialog-title">Skill Inspector</h2>
         <form method="dialog">
-          <button type="submit" class="btn btn-sm">Close</button>
+          <button type="submit" class="cmd-chip">Close</button>
         </form>
       </div>
       <div id="dialog-body"></div>
@@ -234,6 +438,11 @@
   </dialog>
 
   <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
+
+  <footer class="app-footer">
+    <span>MargotDuck &copy; 2026 &middot; Radford Ben</span>
+    <span>Tactile Obsidian &middot; Ceramic Daylight &middot; BAM M6</span>
+  </footer>
 
   <script type="module" src="./app.js"></script>
 </body>

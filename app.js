@@ -598,7 +598,26 @@ function wireWasmControls() {
   );
 }
 
+function applyTheme(theme) {
+  const next = theme === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try {
+    localStorage.setItem("margot_theme", next);
+  } catch {
+    // ignore storage restrictions
+  }
+  const btn = $("#btn-theme-toggle");
+  if (btn) btn.textContent = next === "light" ? "Obsidian" : "Daylight";
+  state.sim?.applyTheme?.(next);
+}
+
 function wireNavigation() {
+  applyTheme(localStorage.getItem("margot_theme") || "dark");
+  $("#btn-theme-toggle")?.addEventListener("click", () => {
+    const cur = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    applyTheme(cur === "light" ? "dark" : "light");
+  });
+
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   tabs.forEach((tab) => {
     tab.addEventListener("click", () => activateTab(tab.id));

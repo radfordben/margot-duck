@@ -116,22 +116,28 @@ export class MicroDuckStage {
     this.scene.add(this.rimLight);
 
     this.floorMat = new THREE.MeshStandardMaterial({
-      color: 0x161a20,
-      roughness: 0.9,
-      metalness: 0.04,
+      color: 0x15141a,
+      roughness: 0.92,
+      metalness: 0.03,
     });
     this.floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), this.floorMat);
     this.floorMesh.rotation.x = -Math.PI / 2;
     this.floorMesh.receiveShadow = true;
     this.scene.add(this.floorMesh);
 
+    this.floorGrid = null;
     this.ringMaterials = [];
     for (const radius of [0.5, 1.0, 2.0]) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0x2b313c, side: THREE.DoubleSide });
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x2d2c32,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.6,
+      });
       this.ringMaterials.push(mat);
-      const ring = new THREE.Mesh(new THREE.RingGeometry(radius - 0.0035, radius + 0.0035, 72), mat);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(radius - 0.003, radius + 0.003, 72), mat);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.001;
+      ring.position.y = 0.0014;
       this.scene.add(ring);
     }
 
@@ -139,13 +145,13 @@ export class MicroDuckStage {
     this.waypointGroup = new THREE.Group();
     this.wpRing = new THREE.Mesh(
       new THREE.RingGeometry(0.052, 0.072, 32),
-      new THREE.MeshBasicMaterial({ color: 0xe6922e, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide }),
     );
     this.wpRing.rotation.x = -Math.PI / 2;
     this.wpRing.position.y = 0.003;
     const wpDot = new THREE.Mesh(
       new THREE.SphereGeometry(0.015, 16, 16),
-      new THREE.MeshStandardMaterial({ color: 0xf2a444, emissive: 0xe6922e, emissiveIntensity: 0.5 }),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.5 }),
     );
     wpDot.position.y = 0.028;
     this.waypointGroup.add(this.wpRing, wpDot);
@@ -157,13 +163,23 @@ export class MicroDuckStage {
 
   applyTheme(theme) {
     const isLight = theme === "light";
-    const bgHex = isLight ? 0xece8df : 0x0f1114;
-    const floorHex = isLight ? 0xe5e0d5 : 0x161a20;
-    const ringHex = isLight ? 0xcac3b5 : 0x2b313c;
+    const bgHex = isLight ? 0xedece8 : 0x111015;
+    const floorHex = isLight ? 0xe5e4df : 0x15141a;
+    const ringHex = isLight ? 0xc5c2ba : 0x2d2c32;
     this.scene.background = new THREE.Color(bgHex);
-    this.scene.fog = new THREE.Fog(bgHex, 4.5, 11.5);
+    this.scene.fog = new THREE.Fog(bgHex, 4.2, 10.5);
     this.floorMat.color.setHex(floorHex);
     for (const rm of this.ringMaterials) rm.color.setHex(ringHex);
+    if (this.floorGrid) this.scene.remove(this.floorGrid);
+    const grid = new THREE.GridHelper(
+      8,
+      32,
+      isLight ? 0xd2cfc7 : 0x26252c,
+      isLight ? 0xdedcd5 : 0x1b1a20,
+    );
+    grid.position.y = 0.0008;
+    this.scene.add(grid);
+    this.floorGrid = grid;
     this.hemi.intensity = isLight ? 1.35 : 1.15;
   }
 

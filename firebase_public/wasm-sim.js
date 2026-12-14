@@ -333,12 +333,12 @@ export class MargotWasmSimulator {
   applyTheme(theme) {
     if (!this.scene) return;
     const isLight = theme === "light";
-    const bgHex = isLight ? 0xe9e5dc : 0x11151b;
+    const bgHex = isLight ? 0xedece8 : 0x111015;
     this.scene.background = new THREE.Color(bgHex);
     this.scene.fog = new THREE.Fog(bgHex, 2.4, 7.0);
     if (this.hemiLight) {
-      this.hemiLight.color.setHex(isLight ? 0xffffff : 0xf3f6fa);
-      this.hemiLight.groundColor.setHex(isLight ? 0xd2ccc0 : 0x20252e);
+      this.hemiLight.color.setHex(isLight ? 0xffffff : 0xf4f3f5);
+      this.hemiLight.groundColor.setHex(isLight ? 0xd8d6d0 : 0x1f1e24);
       this.hemiLight.intensity = isLight ? 1.05 : 0.95;
     }
     if (this.grid) {
@@ -346,8 +346,8 @@ export class MargotWasmSimulator {
       const grid = new THREE.GridHelper(
         6,
         30,
-        isLight ? 0xb5aea2 : 0x333c48,
-        isLight ? 0xd8d3c9 : 0x222831,
+        isLight ? 0xc5c2ba : 0x2d2c32,
+        isLight ? 0xdedcd5 : 0x1b1a20,
       );
       grid.rotation.x = Math.PI / 2;
       grid.position.z = 0.0005;

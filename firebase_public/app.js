@@ -1,8 +1,9 @@
-// MargotDuck Firebase Hosting Skill Showcase + Optional Auth/Firestore Owner Sync.
-// Uses safe DOM construction (no innerHTML with untrusted data), IntersectionObserver
-// video playback, native <dialog closedby="any">, and modular Firebase v11 ESM SDK.
+// MargotDuck Skill Portal — Juice-1 Industrial Hardware UI + Live Client-Side MuJoCo WASM.
+// Safe DOM construction (zero untrusted innerHTML), IntersectionObserver video playback,
+// native <dialog closedby="any">, native popover toast, and optional Firebase Auth/Firestore sync.
 
 const state = {
+  view: "overview",
   skills: [],
   runs: [],
   rehearsal: null,
@@ -14,6 +15,7 @@ const state = {
 };
 
 const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
@@ -51,10 +53,13 @@ async function copyText(text, label) {
   }
 }
 
-function verdictBadge(verdict) {
+function verdictPill(verdict) {
   const v = (verdict || "INFO").toUpperCase();
-  const cls = v === "PASS" ? "badge-pass" : v === "FAIL" ? "badge-fail" : "badge-warn";
-  return el("span", { className: `badge ${cls}`, textContent: v });
+  const cls = v === "PASS" ? "" : v === "FAIL" ? " is-fail" : " is-warn";
+  return el("span", { className: `verdict-pill${cls}` }, [
+    el("span", { className: "verdict-dot", "aria-hidden": "true" }),
+    v,
+  ]);
 }
 
 const videoObserver = new IntersectionObserver(
@@ -72,6 +77,56 @@ const videoObserver = new IntersectionObserver(
   { threshold: 0.2 },
 );
 
+// ---------------------------------------------------------------------------
+// Theme Switcher (Obsidian / Daylight rocker switch)
+// ---------------------------------------------------------------------------
+function applyTheme(theme) {
+  const normalized = theme === "daylight" || theme === "light" ? "daylight" : "obsidian";
+  document.documentElement.dataset.theme = normalized;
+  try {
+    localStorage.setItem("margot_portal_theme", normalized);
+  } catch {
+    // ignore storage errors
+  }
+  $("#btn-theme-obsidian")?.classList.toggle("is-active", normalized === "obsidian");
+  $("#btn-theme-daylight")?.classList.toggle("is-active", normalized === "daylight");
+  state.sim?.applyTheme?.(normalized === "daylight" ? "light" : "dark");
+}
+
+// ---------------------------------------------------------------------------
+// Navigation (5 views: overview, skills, sim, curves, fleet)
+// ---------------------------------------------------------------------------
+function activateView(viewId) {
+  const valid = ["overview", "skills", "sim", "curves", "fleet"];
+  if (!valid.includes(viewId)) return;
+  state.view = viewId;
+
+  $$(".app-nav .nav-btn").forEach((btn) => {
+    const active = btn.dataset.nav === viewId;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+    btn.setAttribute("tabindex", active ? "0" : "-1");
+  });
+
+  valid.forEach((v) => {
+    const panel = $(`#view-${v}`);
+    if (!panel) return;
+    const active = v === viewId;
+    panel.classList.toggle("is-active", active);
+    panel.hidden = !active;
+  });
+
+  if (viewId === "sim" && state.sim?.initialized) {
+    state.sim.start();
+  } else if (viewId !== "sim" && state.sim?.running) {
+    state.sim.pause();
+  }
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+// ---------------------------------------------------------------------------
+// Skill Gallery (16 acquired skills with live looping MuJoCo MP4 previews)
+// ---------------------------------------------------------------------------
 function renderSkills() {
   const grid = $("#skill-grid");
   const filtered = state.skills.filter((s) => {
@@ -80,9 +135,14 @@ function renderSkills() {
     return true;
   });
 
+  const countLabel = $("#skill-count-label");
+  if (countLabel) {
+    countLabel.textContent = `SHOWING ${filtered.length} · BAM M6 VERDICT`;
+  }
+
   const cards = filtered.map((skill) => {
     const ev = skill.eval || {};
-    const mediaBox = el("div", { className: "skill-media" });
+    const preview = el("div", { className: "skill-preview" });
     if (skill.preview_mp4) {
       const vid = el("video", {
         muted: "",
@@ -95,15 +155,25 @@ function renderSkills() {
       vid.muted = true;
       vid.loop = true;
       vid.playsInline = true;
-      mediaBox.appendChild(vid);
+      preview.appendChild(vid);
       videoObserver.observe(vid);
     }
+
+    preview.appendChild(
+      el("div", { className: "preview-hud-top" }, [
+        el("span", {
+          className: "preview-tag",
+          textContent: skill.is_s0 ? "S0 · 119D" : "MUJOCO 50 HZ",
+        }),
+        verdictPill(ev.verdict || (skill.is_s0 ? "S0" : "INFO")),
+      ]),
+    );
 
     const survivalStr =
       ev.survival_rate !== undefined && ev.survival_rate !== null
         ? `${Math.round(ev.survival_rate * 100)}%`
         : skill.is_s0
-          ? "21 emo"
+          ? "21 EMO"
           : "-";
     const torqueStr =
       ev.peak_torque_nm !== undefined && ev.peak_torque_nm !== null
@@ -117,56 +187,65 @@ function renderSkills() {
     const noteData = state.fb?.notesBySkill?.get(skill.name);
     const titlePrefix = noteData?.favorite ? "★ " : "";
 
+    const actions = el("div", { className: "skill-actions" }, [
+      skill.wasm_playable
+        ? el("button", {
+            type: "button",
+            className: "cmd-chip is-primary",
+            textContent: "Run 3D",
+            onclick: () => launchSkillInSim(skill.name),
+          })
+        : el("button", {
+            type: "button",
+            className: "cmd-chip",
+            disabled: true,
+            textContent: skill.is_s0 ? "Hub Only" : "Hold",
+          }),
+      el("button", {
+        type: "button",
+        className: "cmd-chip",
+        textContent: "Inspect",
+        onclick: () => openSkillDialog(skill),
+      }),
+      el("button", {
+        type: "button",
+        className: "cmd-chip",
+        textContent: "Copy View",
+        onclick: () => copyText(skill.view_cmd, `${skill.name} view command`),
+      }),
+      el("button", {
+        type: "button",
+        className: "cmd-chip",
+        textContent: "Copy Deploy",
+        onclick: () => copyText(skill.deploy_cmd, `${skill.name} deploy command`),
+      }),
+    ]);
+
     return el("article", { className: "skill-card" }, [
-      mediaBox,
+      preview,
       el("div", { className: "skill-body" }, [
-        el("div", { className: "skill-head" }, [
-          el("h3", { className: "skill-title", textContent: `${titlePrefix}${skill.name}` }),
-          verdictBadge(ev.verdict),
-        ]),
-        el("p", { className: "skill-desc", textContent: skill.description || "Custom MicroDuck ONNX policy" }),
-        el("div", { className: "metrics-row" }, [
-          el("div", { className: "metric-cell" }, [
-            el("span", { textContent: "Survival" }),
-            el("strong", { textContent: survivalStr }),
-          ]),
-          el("div", { className: "metric-cell" }, [
-            el("span", { textContent: "Peak Torque" }),
-            el("strong", { textContent: torqueStr }),
-          ]),
-          el("div", { className: "metric-cell" }, [
-            el("span", { textContent: "Impact |az|" }),
-            el("strong", { textContent: impactStr }),
+        el("div", { className: "skill-header" }, [
+          el("div", { className: "skill-id-wrap" }, [
+            el("h3", { className: "skill-id", textContent: `${titlePrefix}${skill.name.toUpperCase()}` }),
+            skill.wasm_playable ? el("span", { className: "new-tag", textContent: "WASM" }) : null,
           ]),
         ]),
-        el("div", { className: "card-actions" }, [
-          skill.wasm_playable
-            ? el("button", {
-                type: "button",
-                className: "btn btn-primary btn-sm",
-                textContent: "Run in 3D Sim",
-                onclick: () => openInWasmSim(skill.name),
-              })
-            : null,
-          el("button", {
-            type: "button",
-            className: skill.wasm_playable ? "btn btn-sm" : "btn btn-primary btn-sm",
-            textContent: "Inspect & Notes",
-            onclick: () => openSkillDialog(skill),
-          }),
-          el("button", {
-            type: "button",
-            className: "btn btn-sm",
-            textContent: "Copy View Cmd",
-            onclick: () => copyText(skill.view_cmd, "margot view command"),
-          }),
-          el("button", {
-            type: "button",
-            className: "btn btn-sm",
-            textContent: "Copy Deploy",
-            onclick: () => copyText(skill.deploy_cmd, "deploy command"),
-          }),
+        el("p", { className: "skill-desc", textContent: skill.description || "Custom MicroDuck RL skill." }),
+        el("div", { className: "skill-metrics" }, [
+          el("div", { className: "metric-cell" }, [
+            el("span", { className: "metric-val", textContent: survivalStr }),
+            el("span", { className: "metric-lbl", textContent: "Survival" }),
+          ]),
+          el("div", { className: "metric-cell" }, [
+            el("span", { className: "metric-val", textContent: torqueStr }),
+            el("span", { className: "metric-lbl", textContent: "Peak Torque" }),
+          ]),
+          el("div", { className: "metric-cell" }, [
+            el("span", { className: "metric-val", textContent: impactStr }),
+            el("span", { className: "metric-lbl", textContent: "Impact |az|" }),
+          ]),
         ]),
+        actions,
       ]),
     ]);
   });
@@ -174,155 +253,303 @@ function renderSkills() {
   grid.replaceChildren(...cards);
 }
 
+// ---------------------------------------------------------------------------
+// Skill Inspector Modal (<dialog closedby="any">)
+// ---------------------------------------------------------------------------
 function openSkillDialog(skill) {
   const dlg = $("#skill-dialog");
-  $("#dialog-title").textContent = `${skill.name} (${skill.obs_dim}D -> ${skill.action_dim}D)`;
+  $("#dialog-title").textContent = skill.name.toUpperCase();
   const body = $("#dialog-body");
+  const ev = skill.eval || {};
+  const scenarios = Array.isArray(ev.scenarios) ? ev.scenarios : [];
+
   const nodes = [
     el("p", { className: "skill-desc", textContent: skill.description || "" }),
-    el("div", {}, [
-      el("span", { className: "kpi-label", textContent: "Local MuJoCo viewer command" }),
-      el("code", { className: "code-line", textContent: skill.view_cmd }),
-    ]),
-    el("div", {}, [
-      el("span", { className: "kpi-label", textContent: "Hardware deploy command" }),
-      el("code", { className: "code-line", textContent: skill.deploy_cmd }),
+    el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0;" }, [
+      verdictPill(ev.verdict || "INFO"),
+      el("span", {
+        className: "mono",
+        style: "font-size:11px;color:var(--ink-secondary);",
+        textContent: `${skill.obs_dim}D → ${skill.action_dim}D · ${skill.size_kb} KB · ${skill.kind}`,
+      }),
     ]),
   ];
 
-  const scenarios = skill.eval?.scenarios || [];
+  if (skill.preview_mp4) {
+    const vid = el("video", {
+      src: skill.preview_mp4,
+      controls: "",
+      autoplay: "",
+      loop: "",
+      muted: "",
+      playsinline: "",
+      style: "width:100%;aspect-ratio:16/9;background:#0e0d0d;margin:8px 0;",
+    });
+    vid.muted = true;
+    nodes.push(vid);
+  }
+
   if (scenarios.length > 0) {
-    const rows = scenarios.map((sc) =>
-      el("tr", {}, [
-        el("td", { textContent: sc.name }),
-        el("td", { textContent: sc.survived ? "PASS" : "FALL" }),
-        el("td", { textContent: `${Number(sc.peak_torque_nm || 0).toFixed(2)} Nm` }),
-        el("td", { textContent: `${Number(sc.peak_impact_az || 0).toFixed(1)} m/s²` }),
-      ]),
-    );
-    nodes.push(
-      el("div", { className: "table-wrap" }, [
-        el("table", { className: "data-table" }, [
-          el("thead", {}, [
-            el("tr", {}, [
-              el("th", { textContent: "BAM M6 Scenario" }),
-              el("th", { textContent: "Survived" }),
-              el("th", { textContent: "Peak Torque" }),
-              el("th", { textContent: "Peak |az|" }),
-            ]),
-          ]),
-          el("tbody", {}, rows),
+    const table = el("table", { className: "arena-table", style: "margin:8px 0;" }, [
+      el("thead", {}, [
+        el("tr", {}, [
+          el("th", { textContent: "Scenario" }),
+          el("th", { textContent: "Status" }),
+          el("th", { textContent: "Peak τ" }),
+          el("th", { textContent: "Impact |az|" }),
         ]),
+      ]),
+      el(
+        "tbody",
+        {},
+        scenarios.map((sc) =>
+          el("tr", {}, [
+            el("td", { className: "arena-bench", textContent: sc.name }),
+            el("td", {
+              className: sc.survived ? "arena-pass" : "arena-muted",
+              textContent: sc.survived ? "PASS" : "FAIL",
+            }),
+            el("td", { className: "arena-muted", textContent: `${Number(sc.peak_torque_nm || 0).toFixed(2)} Nm` }),
+            el("td", { className: "arena-muted", textContent: `${Number(sc.peak_impact_az || 0).toFixed(1)} m/s²` }),
+          ]),
+        ),
+      ),
+    ]);
+    nodes.push(table);
+  }
+
+  nodes.push(
+    el("div", { style: "display:grid;gap:8px;margin-top:10px;" }, [
+      el("div", {
+        className: "cmd-box",
+        textContent: skill.view_cmd,
+        onclick: () => copyText(skill.view_cmd, "view command"),
+      }),
+      el("div", {
+        className: "cmd-box",
+        textContent: skill.deploy_cmd,
+        onclick: () => copyText(skill.deploy_cmd, "deploy command"),
+      }),
+    ]),
+  );
+
+  if (skill.wasm_playable) {
+    nodes.push(
+      el("div", { style: "display:flex;justify-content:flex-end;margin-top:12px;" }, [
+        el("button", {
+          type: "button",
+          className: "cmd-chip is-primary",
+          textContent: "Run in Live 3D Sim",
+          onclick: () => {
+            dlg.close();
+            launchSkillInSim(skill.name);
+          },
+        }),
       ]),
     );
   }
 
-  // Optional owner Cloud Firestore note form (enforced by firestore.rules)
+  // Optional Firebase Firestore owner note form
   if (state.fb?.user) {
-    const existing = state.fb.notesBySkill.get(skill.name) || {
-      favorite: false,
-      hardwareStatus: "rehearsed",
-      note: "",
-    };
+    const existing = state.fb.notesBySkill.get(skill.name) || { favorite: false, note: "" };
     const favInput = el("input", { type: "checkbox" });
     favInput.checked = Boolean(existing.favorite);
-    const statusSel = el("select", {}, [
-      ...["untested", "rehearsed", "deployed", "blocked"].map((opt) => {
-        const o = el("option", { value: opt, textContent: opt });
-        if (opt === existing.hardwareStatus) o.selected = true;
-        return o;
-      }),
-    ]);
-    const noteArea = el("textarea", { rows: "3", maxlength: "1000", placeholder: "Hardware observation notes..." });
-    noteArea.value = existing.note || "";
+    const noteBox = el("textarea", {
+      rows: "3",
+      placeholder: "Personal field test notes for this skill...",
+    });
+    noteBox.value = existing.note || "";
 
     const form = el(
       "form",
       {
         className: "note-form",
-        onsubmit: async (ev) => {
-          ev.preventDefault();
-          await saveSkillNote(skill.name, {
-            favorite: favInput.checked,
-            hardwareStatus: statusSel.value,
-            note: noteArea.value.trim(),
-          });
+        onsubmit: async (evSubmit) => {
+          evSubmit.preventDefault();
+          await saveOwnerNote(skill.name, favInput.checked, noteBox.value.trim());
         },
       },
       [
-        el("strong", { textContent: "Owner Cloud Firestore Note" }),
-        el("label", {}, [favInput, " Pin as favorite skill"]),
-        el("label", {}, ["Hardware status: ", statusSel]),
-        noteArea,
-        el("button", { type: "submit", className: "btn btn-primary btn-sm", textContent: "Save to Firestore" }),
+        el("label", {}, [favInput, "Star as favorite skill"]),
+        noteBox,
+        el("button", { type: "submit", className: "cmd-chip is-primary", textContent: "Save Note to Firestore" }),
       ],
     );
     nodes.push(form);
-  } else {
-    nodes.push(
-      el("p", {
-        className: "hint",
-        textContent:
-          "Sign in with Google (after adding firebase-config.json) to sync per-skill favorites and hardware notes to Cloud Firestore.",
-      }),
-    );
   }
 
   body.replaceChildren(...nodes);
   dlg.showModal();
 }
 
+// ---------------------------------------------------------------------------
+// Colab GPU Training Curves (SVG)
+// ---------------------------------------------------------------------------
 function renderCurve() {
   const runId = $("#sel-run").value;
   const metric = $("#sel-metric").value;
-  const run = state.runs.find((r) => r.id === runId);
+  const run = state.runs.find((r) => r.id === runId) || state.runs[0];
   const svg = $("#curve-svg");
   const summary = $("#curve-summary");
 
-  if (!run || !run.points || run.points.length === 0) {
+  if (!run || !Array.isArray(run.points) || run.points.length === 0) {
     svg.replaceChildren();
-    summary.textContent = "No points recorded for this run.";
+    summary.textContent = "No training points recorded for this run.";
     return;
   }
 
   const pts = run.points
-    .map((p, i) => ({ x: Number(p.step ?? p.iter ?? i), y: Number(p[metric]) }))
-    .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+    .map((pt, idx) => ({
+      x: Number(pt.step ?? pt.timesteps ?? pt.iteration ?? pt.iter ?? idx),
+      y: Number(pt[metric]),
+    }))
+    .filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y));
 
   if (pts.length < 2) {
     svg.replaceChildren();
-    summary.textContent = `Metric "${metric}" is not present in ${run.name}.`;
+    summary.textContent = `${run.name}: metric '${metric}' not logged for this run.`;
     return;
   }
 
-  const minX = pts[0].x;
-  const maxX = pts[pts.length - 1].x || 1;
-  const minY = Math.min(...pts.map((p) => p.y));
-  const maxY = Math.max(...pts.map((p) => p.y));
-  const spanY = Math.max(maxY - minY, 1e-6);
-
-  const w = 900;
-  const h = 260;
-  const pad = 24;
-  const pathPts = pts
-    .map((p) => {
-      const px = pad + ((p.x - minX) / Math.max(maxX - minX, 1)) * (w - 2 * pad);
-      const py = h - pad - ((p.y - minY) / spanY) * (h - 2 * pad);
-      return `${px.toFixed(1)},${py.toFixed(1)}`;
-    })
-    .join(" ");
+  const W = 900;
+  const H = 300;
+  const pad = { t: 22, r: 24, b: 34, l: 64 };
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs) || 1;
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const spanY = maxY - minY || 1;
+  const sx = (x) => pad.l + ((x - minX) / (maxX - minX || 1)) * (W - pad.l - pad.r);
+  const sy = (y) => H - pad.b - ((y - minY) / spanY) * (H - pad.t - pad.b);
 
   const svgNS = "http://www.w3.org/2000/svg";
-  const poly = document.createElementNS(svgNS, "polyline");
-  poly.setAttribute("fill", "none");
-  poly.setAttribute("stroke", "#f59e0b");
-  poly.setAttribute("stroke-width", "2.5");
-  poly.setAttribute("points", pathPts);
-  svg.replaceChildren(poly);
+  const makeSvg = (tag, attrs = {}, text = null) => {
+    const n = document.createElementNS(svgNS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    if (text !== null) n.textContent = text;
+    return n;
+  };
 
-  const first = pts[0].y;
-  const last = pts[pts.length - 1].y;
-  summary.textContent = `${run.name} · ${metric}: start ${first.toFixed(3)} -> end ${last.toFixed(3)} (min ${minY.toFixed(3)}, max ${maxY.toFixed(3)}, ${pts.length} pts)`;
+  const elems = [];
+  for (let i = 0; i <= 4; i++) {
+    const yVal = minY + (spanY * i) / 4;
+    const py = sy(yVal);
+    elems.push(
+      makeSvg("line", {
+        x1: pad.l,
+        y1: py,
+        x2: W - pad.r,
+        y2: py,
+        stroke: "var(--border-hairline)",
+        "stroke-dasharray": "4 4",
+      }),
+    );
+    elems.push(
+      makeSvg(
+        "text",
+        {
+          x: pad.l - 10,
+          y: py + 4,
+          "text-anchor": "end",
+          fill: "var(--ink-secondary)",
+          "font-size": "11",
+          "font-family": "Geist Mono, monospace",
+        },
+        yVal.toFixed(2),
+      ),
+    );
+  }
+
+  const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(" ");
+  elems.push(
+    makeSvg("path", {
+      d,
+      fill: "none",
+      stroke: "var(--accent-teal)",
+      "stroke-width": "2.4",
+      "stroke-linejoin": "round",
+      "stroke-linecap": "round",
+    }),
+  );
+
+  // Highlight peak point in international orange
+  let peak = pts[0];
+  for (const p of pts) if (p.y > peak.y) peak = p;
+  elems.push(
+    makeSvg("circle", {
+      cx: sx(peak.x).toFixed(1),
+      cy: sy(peak.y).toFixed(1),
+      r: "5",
+      fill: "var(--accent-orange)",
+    }),
+  );
+
+  elems.push(
+    makeSvg(
+      "text",
+      {
+        x: pad.l,
+        y: H - 10,
+        fill: "var(--ink-secondary)",
+        "font-size": "11",
+        "font-family": "Geist Mono, monospace",
+      },
+      `STEP ${minX.toLocaleString()}`,
+    ),
+  );
+  elems.push(
+    makeSvg(
+      "text",
+      {
+        x: W - pad.r,
+        y: H - 10,
+        "text-anchor": "end",
+        fill: "var(--ink-secondary)",
+        "font-size": "11",
+        "font-family": "Geist Mono, monospace",
+      },
+      `STEP ${maxX.toLocaleString()}`,
+    ),
+  );
+
+  svg.replaceChildren(...elems);
+  const first = ys[0];
+  const last = ys[ys.length - 1];
+  summary.textContent = `${run.name.toUpperCase()} (${run.skill || "rl"}) · ${pts.length} pts · start ${first.toFixed(3)} → final ${last.toFixed(3)} · peak ${maxY.toFixed(3)} · ${run.accelerator || "Colab GPU"}`;
+}
+
+// ---------------------------------------------------------------------------
+// Fleet & Official Arena Leaderboard
+// ---------------------------------------------------------------------------
+function renderArena() {
+  const card = $("#arena-card");
+  const tbody = $("#arena-table tbody");
+  const arena = state.arena;
+  if (!arena || !Array.isArray(arena.results) || arena.results.length === 0) {
+    if (card) card.hidden = true;
+    return;
+  }
+  if (card) card.hidden = false;
+  if (arena.scorer) {
+    $("#arena-meta").textContent = `${arena.scorer} · ${arena.platform || "MuJoCo 3.10"}`;
+  }
+
+  const rows = arena.results.map((r) => {
+    const fin = Number(r.seeds_finished ?? 0);
+    const seedCls = fin === 5 ? "arena-pass" : "arena-muted";
+    const timeStr = fin > 0 && r.score != null ? `${Number(r.score).toFixed(3)}s` : "DNF";
+    const vxStr = r.command_vx != null ? `${Number(r.command_vx).toFixed(2)} m/s` : "—";
+    return el("tr", {}, [
+      el("td", { className: "arena-run", textContent: String(r.bundle || "").toUpperCase() }),
+      el("td", { className: "arena-bench", textContent: r.event || r.event_id || "-" }),
+      el("td", { className: seedCls, textContent: `${fin}/5` }),
+      el("td", { className: fin > 0 ? "arena-pass" : "arena-muted", textContent: timeStr }),
+      el("td", { className: "arena-muted", textContent: vxStr }),
+    ]);
+  });
+  tbody.replaceChildren(...rows);
 }
 
 function renderFleet() {
@@ -330,155 +557,49 @@ function renderFleet() {
   const bundles = state.rehearsal?.bundles || [];
   const rows = bundles.map((b) =>
     el("tr", {}, [
-      el("td", { textContent: b.name }),
-      el("td", { textContent: b.contract || "61D -> 14D" }),
-      el("td", {}, [verdictBadge(b.verdict)]),
-      el("td", { textContent: b.hardware_ready ? "Ready" : "Blocked" }),
+      el("td", { className: "arena-run", textContent: String(b.name || "").toUpperCase() }),
+      el("td", { className: "arena-bench", textContent: b.contract }),
+      el("td", {
+        className: String(b.verdict || "").toUpperCase() === "PASS" ? "arena-pass" : "arena-muted",
+        textContent: String(b.verdict || "INFO").toUpperCase(),
+      }),
+      el("td", {
+        className: b.hardware_ready ? "arena-pass" : "arena-muted",
+        textContent: b.hardware_ready ? "READY" : "HOLD",
+      }),
       el("td", {}, [
-        el("button", {
-          type: "button",
-          className: "btn btn-sm",
-          textContent: "Copy Deploy",
-          onclick: () => copyText(b.deploy_cmd, `${b.name} deploy cmd`),
-        }),
-        " ",
-        b.hf_publish_cmd
-          ? el("button", {
-              type: "button",
-              className: "btn btn-sm",
-              textContent: "Copy HF Push",
-              onclick: () => copyText(b.hf_publish_cmd, `${b.name} HF publish cmd`),
-            })
-          : null,
+        el("div", { className: "fleet-actions-cell" }, [
+          el("button", {
+            type: "button",
+            className: "cmd-chip is-primary",
+            textContent: "Copy Deploy",
+            onclick: () => copyText(b.deploy_cmd, `${b.name} deploy command`),
+          }),
+          el("button", {
+            type: "button",
+            className: "cmd-chip",
+            textContent: "Copy HF Push",
+            onclick: () => copyText(b.hf_publish_cmd, `${b.name} HF publish command`),
+          }),
+        ]),
       ]),
     ]),
   );
   tbody.replaceChildren(...rows);
 }
 
-async function initOptionalFirebase() {
-  let cfg = null;
-  try {
-    const res = await fetch("./firebase-config.json", { cache: "no-store" });
-    if (!res.ok) return;
-    cfg = await res.json();
-    if (!cfg?.apiKey || cfg.apiKey.startsWith("YOUR_")) return;
-  } catch {
-    return;
-  }
-
-  try {
-    const { initializeApp } = await import("https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js");
-    const { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } = await import(
-      "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js"
-    );
-    const { getFirestore, collection, doc, getDocs, setDoc, serverTimestamp } = await import(
-      "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js"
-    );
-
-    const app = initializeApp(cfg);
-    const auth = getAuth(app);
-    const db = getFirestore(app);
-    state.fb = {
-      auth,
-      db,
-      user: null,
-      notesBySkill: new Map(),
-      firestoreFns: { collection, doc, getDocs, setDoc, serverTimestamp },
-    };
-
-    const btnAuth = $("#btn-auth");
-    const statusPill = $("#firebase-status");
-    btnAuth.hidden = false;
-
-    btnAuth.addEventListener("click", async () => {
-      if (state.fb.user) {
-        await signOut(auth);
-      } else {
-        await signInWithPopup(auth, new GoogleAuthProvider());
-      }
-    });
-
-    onAuthStateChanged(auth, async (user) => {
-      state.fb.user = user;
-      state.fb.notesBySkill.clear();
-      if (user) {
-        statusPill.textContent = `Firestore synced · ${user.displayName || user.email}`;
-        btnAuth.textContent = "Sign out";
-        const snap = await getDocs(collection(db, "users", user.uid, "skillNotes"));
-        snap.forEach((d) => state.fb.notesBySkill.set(d.id, d.data()));
-      } else {
-        statusPill.textContent = "Firebase ready · Signed out";
-        btnAuth.textContent = "Sign in with Google";
-      }
-      renderSkills();
-    });
-  } catch {
-    // Keep static mode if Firebase SDK cannot load offline
-  }
-}
-
-async function saveSkillNote(skillId, payload) {
-  if (!state.fb?.user) return;
-  const { db, user, firestoreFns } = state.fb;
-  const ref = firestoreFns.doc(db, "users", user.uid, "skillNotes", skillId);
-  const docData = {
-    uid: user.uid,
-    skillId,
-    favorite: Boolean(payload.favorite),
-    hardwareStatus: payload.hardwareStatus,
-    note: payload.note,
-    updatedAt: firestoreFns.serverTimestamp(),
-  };
-  await firestoreFns.setDoc(ref, docData, { merge: false });
-  state.fb.notesBySkill.set(skillId, docData);
-  renderSkills();
-  showToast(`Saved Firestore note for ${skillId}`);
-}
-
-function renderArena() {
-  const card = $("#arena-card");
-  const tbody = $("#arena-table tbody");
-  const results = state.arena?.results || [];
-  if (!results.length) {
-    card.hidden = true;
-    return;
-  }
-  card.hidden = false;
-  const meta = $("#arena-meta");
-  if (meta && state.arena?.scorer) {
-    meta.textContent = `${state.arena.scorer} · ${state.arena.platform || "MuJoCo 3.10"}`;
-  }
-  const rows = results.map((r) => {
-    const seedsFinished = Number(r.seeds_finished ?? 0);
-    const allFinished = seedsFinished === 5 && r.score !== null && r.score !== undefined;
-    const scoreText =
-      seedsFinished > 0 && r.score !== null && r.score !== undefined
-        ? `${Number(r.score).toFixed(3)} s`
-        : "DNF";
-    const vxText =
-      r.command_vx !== null && r.command_vx !== undefined ? `${Number(r.command_vx).toFixed(2)} m/s` : "-";
-    const seedCls = allFinished ? "badge-pass" : seedsFinished > 0 ? "badge-warn" : "badge-fail";
-    return el("tr", {}, [
-      el("td", { textContent: r.bundle }),
-      el("td", { textContent: r.event || r.event_id || "-" }),
-      el("td", {}, [el("span", { className: `badge ${seedCls}`, textContent: `${seedsFinished}/5` })]),
-      el("td", { textContent: scoreText }),
-      el("td", { textContent: vxText }),
-    ]);
-  });
-  tbody.replaceChildren(...rows);
-}
-
-function activateTab(tabId) {
-  const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
-  for (const t of tabs) {
-    const active = t.id === tabId;
-    t.classList.toggle("active", active);
-    t.setAttribute("aria-selected", String(active));
-    t.tabIndex = active ? 0 : -1;
-    const panel = document.getElementById(t.getAttribute("aria-controls"));
-    if (panel) panel.hidden = !active;
+// ---------------------------------------------------------------------------
+// Live Client-Side MuJoCo WASM + ONNX Runtime Web Simulator
+// ---------------------------------------------------------------------------
+function syncSimInspectorHeader(policyName) {
+  const meta = state.wasmPolicies.find((p) => p.name === policyName);
+  const idEl = $("#insp-policy-id");
+  const descEl = $("#insp-policy-desc");
+  if (idEl) idEl.textContent = (policyName || "VELSTAND-COLAB").toUpperCase();
+  if (descEl) {
+    descEl.textContent = meta
+      ? `${meta.kind || "policy"} · ${meta.description || "61D → 14D at 50 Hz ONNX"}`
+      : "61D → 14D · 50 Hz client-side ONNX Runtime Web";
   }
 }
 
@@ -489,149 +610,246 @@ function renderWasmPolicyControls() {
 
   sel.replaceChildren(
     ...state.wasmPolicies.map((p) =>
-      el("option", { value: p.name, textContent: `${p.name} (${p.kind})` }),
+      el("option", { value: p.name, textContent: `${p.name.toUpperCase()} (${p.kind})` }),
     ),
   );
-  if (state.wasmPolicies.some((p) => p.name === "velstand-colab")) {
-    sel.value = "velstand-colab";
+  const defaultPol = state.wasmPolicies.find((p) => p.name === "velstand-colab") || state.wasmPolicies[0];
+  if (defaultPol) {
+    sel.value = defaultPol.name;
+    syncSimInspectorHeader(defaultPol.name);
   }
 
-  const chipButtons = state.wasmPolicies.map((p) =>
-    el("button", {
-      type: "button",
-      className: "btn btn-sm",
-      "data-sim-policy": p.name,
-      textContent: p.name.replace(/-colab$/, ""),
-      onclick: () => launchOrSwapWasmSim(p.name),
-    }),
+  chips.replaceChildren(
+    ...state.wasmPolicies.map((p) =>
+      el("button", {
+        type: "button",
+        className: `swap-chip${defaultPol && p.name === defaultPol.name ? " is-active" : ""}`,
+        "data-sim-policy": p.name,
+        textContent: p.name.replace(/-colab$/, ""),
+        onclick: () => launchSkillInSim(p.name),
+      }),
+    ),
   );
-  chips.replaceChildren(...chipButtons);
 }
 
-function highlightActiveSimChip(name) {
-  for (const btn of document.querySelectorAll("[data-sim-policy]")) {
-    btn.classList.toggle("active", btn.dataset.simPolicy === name);
-  }
-}
-
-async function launchOrSwapWasmSim(policyName = null) {
-  const btnLaunch = $("#btn-sim-launch");
+function syncActiveSimChip(policyName) {
+  $$("#sim-chips [data-sim-policy]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.simPolicy === policyName);
+  });
   const sel = $("#sel-sim-policy");
-  const btnPause = $("#btn-sim-pause");
-  const btnReset = $("#btn-sim-reset");
-  const btnBall = $("#btn-sim-ball");
-  const btnSit = $("#btn-sim-sit");
+  if (sel && policyName) sel.value = policyName;
+  syncSimInspectorHeader(policyName);
+}
 
-  try {
-    if (!state.sim) {
-      btnLaunch.disabled = true;
-      btnLaunch.textContent = "Loading WASM...";
-      const { MargotWasmSimulator } = await import("./wasm-sim.js");
-      state.sim = new MargotWasmSimulator({
-        panel: $("#panel-sim"),
-        viewport: $("#sim-viewport"),
-        status: $("#sim-status"),
-        policySelect: sel,
-        pauseBtn: btnPause,
-        sitBtn: btnSit,
-        statTime: $("#sim-stat-time"),
-        statZ: $("#sim-stat-z"),
-        statTilt: $("#sim-stat-tilt"),
-        statPerf: $("#sim-stat-perf"),
-      });
-      await state.sim.init(policyName || sel.value || null);
-      btnLaunch.textContent = "3D Physics Active";
-      sel.disabled = false;
-      btnPause.disabled = false;
-      btnReset.disabled = false;
-      btnBall.disabled = false;
-    } else if (policyName) {
-      await state.sim.selectPolicy(policyName);
-      state.sim.start();
-    } else {
-      state.sim.start();
+async function ensureWasmSim(initialPolicyName = null) {
+  if (!state.sim) {
+    const { MargotWasmSimulator } = await import("./wasm-sim.js");
+    state.sim = new MargotWasmSimulator({
+      panel: $("#view-sim"),
+      viewport: $("#sim-viewport"),
+      status: $("#sim-status"),
+      policySelect: $("#sel-sim-policy"),
+      pauseBtn: $("#btn-sim-pause"),
+      sitBtn: $("#btn-sim-sit"),
+      statTime: $("#sim-stat-time"),
+      statZ: $("#sim-stat-z"),
+      statTilt: $("#sim-stat-tilt"),
+      statPerf: $("#sim-stat-perf"),
+    });
+  }
+  const launchBtn = $("#btn-sim-launch");
+  if (!state.sim.initialized) {
+    launchBtn.disabled = true;
+    launchBtn.textContent = "Loading WASM...";
+    try {
+      await state.sim.init(initialPolicyName || $("#sel-sim-policy").value || "velstand-colab");
+      $("#sel-sim-policy").disabled = false;
+      $("#btn-sim-pause").disabled = false;
+      $("#btn-sim-reset").disabled = false;
+      $("#btn-sim-ball").disabled = false;
+      launchBtn.textContent = "3D Physics Active";
+      syncActiveSimChip(state.sim.activePolicy?.name);
+    } catch (err) {
+      console.error("WASM sim init failed:", err);
+      $("#sim-status").textContent = `ERROR: ${err.message || err}`;
+      launchBtn.disabled = false;
+      launchBtn.textContent = "Retry 3D Physics";
+      showToast("Failed to load browser MuJoCo WASM");
+      throw err;
     }
-    if (state.sim?.activePolicy) {
-      highlightActiveSimChip(state.sim.activePolicy.name);
-    }
-  } catch (err) {
-    btnLaunch.disabled = false;
-    btnLaunch.textContent = "Retry 3D Physics";
-    $("#sim-status").textContent = `Init failed: ${err?.message || err}`;
-    showToast(`3D Sim error: ${err?.message || err}`);
+  } else if (initialPolicyName && state.sim.activePolicy?.name !== initialPolicyName) {
+    await state.sim.selectPolicy(initialPolicyName);
+    syncActiveSimChip(initialPolicyName);
+    if (!state.sim.running) state.sim.start();
   }
 }
 
-async function openInWasmSim(policyName) {
-  activateTab("tab-sim");
-  await launchOrSwapWasmSim(policyName);
+async function launchSkillInSim(policyName) {
+  activateView("sim");
+  syncActiveSimChip(policyName);
+  await ensureWasmSim(policyName);
+  $("#btn-sim-pause").textContent = state.sim?.running ? "Pause" : "Resume";
 }
 
 function wireWasmControls() {
-  $("#btn-sim-launch")?.addEventListener("click", () => launchOrSwapWasmSim($("#sel-sim-policy")?.value || null));
-  $("#sel-sim-policy")?.addEventListener("change", (ev) => launchOrSwapWasmSim(ev.target.value));
-  $("#btn-sim-pause")?.addEventListener("click", () => state.sim?.togglePause());
-  $("#btn-sim-reset")?.addEventListener("click", () => {
-    const active = state.sim?.activePolicy?.name || "";
-    const withBall = active === "kick-right-colab" || active === "kick-left-colab";
-    const ballSide = active === "kick-right-colab" ? -0.045 : active === "kick-left-colab" ? 0.045 : 0;
-    state.sim?.resetDuck({ withBall, ballSide });
+  $("#btn-sim-launch")?.addEventListener("click", async () => {
+    await ensureWasmSim($("#sel-sim-policy").value || "velstand-colab");
+    $("#btn-sim-pause").textContent = state.sim?.running ? "Pause" : "Resume";
   });
-  $("#btn-sim-ball")?.addEventListener("click", () => state.sim?.placeBall({ nearDuck: true, side: 0 }));
-  $("#btn-sim-sit")?.addEventListener("click", () => state.sim?.toggleSitStand());
 
-  for (const btn of document.querySelectorAll("[data-twist]")) {
-    const [vx, vy, vyaw] = btn.dataset.twist.split(",").map(Number);
-    const apply = () => state.sim?.setDpadTwist(vx, vy, vyaw);
-    const clear = () => state.sim?.setDpadTwist(0, 0, 0);
-    btn.addEventListener("pointerdown", apply);
-    btn.addEventListener("pointerup", clear);
-    btn.addEventListener("pointerleave", clear);
-    btn.addEventListener("click", apply);
-  }
+  $("#sel-sim-policy")?.addEventListener("change", async (ev) => {
+    const name = ev.target.value;
+    syncActiveSimChip(name);
+    if (state.sim?.initialized) {
+      await state.sim.selectPolicy(name);
+      if (!state.sim.running) state.sim.start();
+      $("#btn-sim-pause").textContent = "Pause";
+    }
+  });
 
-  $("#btn-copy-fleet-push")?.addEventListener("click", () =>
+  $("#btn-sim-pause")?.addEventListener("click", () => {
+    if (!state.sim?.initialized) return;
+    if (state.sim.running) {
+      state.sim.pause();
+      $("#btn-sim-pause").textContent = "Resume";
+    } else {
+      state.sim.start();
+      $("#btn-sim-pause").textContent = "Pause";
+    }
+  });
+
+  $("#btn-sim-reset")?.addEventListener("click", () => {
+    if (!state.sim?.initialized) return;
+    state.sim.resetDuck();
+    showToast("MicroDuck reset");
+  });
+
+  $("#btn-sim-ball")?.addEventListener("click", () => {
+    if (!state.sim?.initialized) return;
+    state.sim.placeBall();
+    showToast("Soccer ball placed");
+  });
+
+  $("#btn-sim-sit")?.addEventListener("click", () => {
+    if (!state.sim?.initialized) return;
+    state.sim.toggleSitStand();
+  });
+
+  $$("[data-twist]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!state.sim?.initialized) return;
+      const [vx, vy, vyaw] = btn.dataset.twist.split(",").map(Number);
+      state.sim.setDpadTwist(vx, vy, vyaw);
+      showToast(`Steer vx=${vx.toFixed(2)} yaw=${vyaw.toFixed(1)}`);
+    });
+  });
+
+  $("#btn-copy-fleet-push")?.addEventListener("click", () => {
     copyText(
       "HF_TOKEN=hf_... uv run margot publish-fleet --hf-user radfordben --push",
       "Hugging Face fleet push command",
-    ),
-  );
+    );
+  });
+
+  $$("[data-copy]").forEach((node) => {
+    node.addEventListener("click", () => {
+      copyText(node.dataset.copy, "command");
+    });
+  });
 }
 
-function applyTheme(theme) {
-  const next = theme === "light" ? "light" : "dark";
-  document.documentElement.dataset.theme = next;
+// ---------------------------------------------------------------------------
+// Optional Firebase Auth + Firestore Notes Sync
+// ---------------------------------------------------------------------------
+async function saveOwnerNote(skillName, favorite, note) {
+  if (!state.fb?.user) return;
+  const { doc, setDoc, serverTimestamp } = state.fb.fs;
+  const ref = doc(state.fb.db, "users", state.fb.user.uid, "skill_notes", skillName);
+  await setDoc(ref, { favorite, note, updatedAt: serverTimestamp() }, { merge: true });
+  state.fb.notesBySkill.set(skillName, { favorite, note });
+  renderSkills();
+  showToast(`Saved note for ${skillName}`);
+}
+
+async function initOptionalFirebase() {
+  let cfg = null;
   try {
-    localStorage.setItem("margot_theme", next);
+    const res = await fetch("./firebase-config.json", { cache: "no-store" });
+    if (res.ok) cfg = await res.json();
   } catch {
-    // ignore storage restrictions
+    return;
   }
-  const btn = $("#btn-theme-toggle");
-  if (btn) btn.textContent = next === "light" ? "Obsidian" : "Daylight";
-  state.sim?.applyTheme?.(next);
+  if (!cfg || !cfg.apiKey || !cfg.projectId) return;
+
+  const [appMod, authMod, fsMod] = await Promise.all([
+    import("https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js"),
+    import("https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js"),
+    import("https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js"),
+  ]);
+
+  const fbApp = appMod.initializeApp(cfg);
+  const auth = authMod.getAuth(fbApp);
+  const db = fsMod.getFirestore(fbApp);
+  const provider = new authMod.GoogleAuthProvider();
+  state.fb = { auth, db, fs: fsMod, user: null, notesBySkill: new Map() };
+
+  const btn = $("#btn-auth");
+  const pill = $("#firebase-status");
+  btn.hidden = false;
+  pill.textContent = "Firebase Ready";
+
+  btn.addEventListener("click", async () => {
+    if (state.fb.user) {
+      await authMod.signOut(auth);
+    } else {
+      await authMod.signInWithPopup(auth, provider);
+    }
+  });
+
+  authMod.onAuthStateChanged(auth, async (user) => {
+    state.fb.user = user;
+    state.fb.notesBySkill.clear();
+    if (user) {
+      pill.textContent = user.email || "Signed In";
+      btn.textContent = "Sign out";
+      const snap = await fsMod.getDocs(fsMod.collection(db, "users", user.uid, "skill_notes"));
+      snap.forEach((d) => state.fb.notesBySkill.set(d.id, d.data()));
+    } else {
+      pill.textContent = "Firebase Ready";
+      btn.textContent = "Sign in";
+    }
+    renderSkills();
+  });
 }
 
-function wireNavigation() {
-  applyTheme(localStorage.getItem("margot_theme") || "dark");
-  $("#btn-theme-toggle")?.addEventListener("click", () => {
-    const cur = document.documentElement.dataset.theme === "light" ? "light" : "dark";
-    applyTheme(cur === "light" ? "dark" : "light");
+// ---------------------------------------------------------------------------
+// Wire Navigation & Boot
+// ---------------------------------------------------------------------------
+function wireUI() {
+  let savedTheme = "obsidian";
+  try {
+    savedTheme = localStorage.getItem("margot_portal_theme") || "obsidian";
+  } catch {
+    savedTheme = "obsidian";
+  }
+  applyTheme(savedTheme);
+
+  $$("[data-set-theme]").forEach((btn) => {
+    btn.addEventListener("click", () => applyTheme(btn.dataset.setTheme));
   });
 
-  const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
-  tabs.forEach((tab) => {
-    tab.addEventListener("click", () => activateTab(tab.id));
+  $$("[data-nav]").forEach((btn) => {
+    btn.addEventListener("click", () => activateView(btn.dataset.nav));
   });
 
-  const filterBtns = Array.from(document.querySelectorAll("[data-filter]"));
-  filterBtns.forEach((btn) => {
+  $$("[data-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.filter = btn.dataset.filter;
-      for (const b of filterBtns) {
+      $$("[data-filter]").forEach((b) => {
         const active = b === btn;
-        b.classList.toggle("active", active);
+        b.classList.toggle("is-active", active);
         b.setAttribute("aria-pressed", String(active));
-      }
+      });
       renderSkills();
     });
   });
@@ -642,7 +860,7 @@ function wireNavigation() {
 }
 
 async function boot() {
-  wireNavigation();
+  wireUI();
   const [catRes, runsRes, rehRes, arenaRes, simManifestRes] = await Promise.all([
     fetch("./data/catalog.json"),
     fetch("./data/runs.json"),
@@ -653,9 +871,7 @@ async function boot() {
   const cat = await catRes.json();
   const runs = await runsRes.json();
   const reh = await rehRes.json();
-  if (arenaRes && arenaRes.ok) {
-    state.arena = await arenaRes.json();
-  }
+  if (arenaRes && arenaRes.ok) state.arena = await arenaRes.json();
   if (simManifestRes && simManifestRes.ok) {
     const simManifest = await simManifestRes.json();
     state.wasmPolicies = simManifest.policies || [];
@@ -668,11 +884,16 @@ async function boot() {
   $("#kpi-skills").textContent = String(state.skills.length);
   $("#kpi-ready").textContent = `${reh.passing_bundles}/${reh.total_bundles}`;
   $("#kpi-runs").textContent = String(state.runs.length);
-  $("#kpi-rpc").textContent = reh.socket_passed ? `PASS (${reh.socket_checks})` : "FAIL";
+  $("#kpi-rpc").textContent = reh.socket_passed ? `PASS ${reh.socket_checks}/${reh.socket_checks}` : "FAIL";
+  $("#nav-count-skills").textContent = String(state.skills.length);
+  $("#nav-count-runs").textContent = String(state.runs.length);
+  $("#hero-browse-label").textContent = `Browse ${state.skills.length} Skills`;
+  $("#ready-onnx-count").textContent = `${reh.passing_bundles}/${reh.total_bundles} READY`;
+  $("#ready-rpc-status").textContent = reh.socket_passed ? `PASS ${reh.socket_checks}/${reh.socket_checks}` : "FAIL";
 
   const runSel = $("#sel-run");
   runSel.replaceChildren(
-    ...state.runs.map((r) => el("option", { value: r.id, textContent: `${r.name} (${r.skill})` })),
+    ...state.runs.map((r) => el("option", { value: r.id, textContent: `${r.name.toUpperCase()} · ${r.skill}` })),
   );
 
   renderSkills();

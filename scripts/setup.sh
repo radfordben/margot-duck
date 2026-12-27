@@ -72,11 +72,18 @@ if [ "${#missing[@]}" -gt 0 ]; then
   (
     cd "$ROOT" && uv run python -c "
 from huggingface_hub import hf_hub_download
+from huggingface_hub.errors import EntryNotFoundError
 import sys
 repo, rev, out_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+required = {'manifest.json', 'velstand.onnx'}
 for fname in sys.argv[4:]:
-    hf_hub_download(repo_id=repo, filename=fname, revision=rev, local_dir=out_dir)
-    print(f'    + {fname}')
+    try:
+        hf_hub_download(repo_id=repo, filename=fname, revision=rev, local_dir=out_dir)
+        print(f'    + {fname}')
+    except EntryNotFoundError:
+        if fname in required:
+            raise
+        print(f'    ~ {fname} (skipped: not found upstream)')
 " "$POLICIES_REPO" "$POLICIES_REV" "$POLICY_DIR" "${missing[@]}"
   )
 else

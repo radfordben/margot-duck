@@ -12,6 +12,12 @@ from margot_duck.deployment.manifest import (
 )
 from margot_duck.deployment.publisher import PublishResult, package_and_publish
 from margot_duck.deployment.renderer import RenderResult, render_policy_rollout
+from margot_duck.deployment.video_judge import (
+    VideoJudgeReport,
+    combine_physics_and_visual_verdicts,
+    derive_visual_verdict,
+    judge_rollout_video,
+)
 
 __all__ = [
     "EvalReport",
@@ -20,9 +26,13 @@ __all__ = [
     "OnnxCheckResult",
     "PublishResult",
     "RenderResult",
+    "VideoJudgeReport",
     "build_manifest",
+    "combine_physics_and_visual_verdicts",
+    "derive_visual_verdict",
     "evaluate_policy",
     "export_sb3_to_onnx",
+    "judge_rollout_video",
     "package_and_publish",
     "render_policy_rollout",
     "validate_manifest",

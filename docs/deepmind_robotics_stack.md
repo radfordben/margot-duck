@@ -31,15 +31,19 @@ Also discovered inside the linked documentation:
 - **MuJoCo Warp GPU RL** via `mjlab` Colab scripts (`scripts/colab_skill_train.py`, `scripts/colab_s0_train.py`).
 - **Deterministic Hardware Safety Layer** (`src/margot_duck/hardware/safety.py`, `src/margot_duck/hardware/mcp_server.py`) with velocity clamps, ToF cliff guard, shadow ONNX verification, and `robotd` JSON-RPC 2.0 rehearsal.
 
-### High-Value Additions Worth Building Next
-1. **Gemini Robotics ER 2 Visual Director (`src/margot_duck/companion/`)**:
-   - Wire `gemini-robotics-er-2-preview` (via `google-genai` Interactions API + `previous_interaction_id`) alongside our existing local YOLO11n detector (`src/margot_duck/companion/vision.py`) and `CompanionAgent`.
-   - Use ER 2 for open-vocabulary spatial pointing (`[y, x]` normalized `0..1000` -> head look-at + walk-to target) and multi-step skill orchestration (`do_skill`, `set_emotion`, `set_velocity`), while keeping all commands strictly gated by our deterministic velocity/cliff safety envelope.
-   - For real-time voice + camera interaction once hardware arrives, use `gemini-robotics-er-2-streaming-preview` over the Gemini Live API.
-2. **Automated Rollout Video QA (`margot eval` / `renders/*.mp4`)**:
-   - Feed rendered skill rollout MP4s (`renders/<name>/preview.mp4`) to `gemini-robotics-er-2-preview` using its **moment finding** (`completion_time_seconds`) and **5-bracket progress classification** (`0-20` through `80-100`) to automatically flag visually broken behaviors (e.g., reward hacking, hopping without clearance, or failed recovery) alongside BAM M6 physics gates.
-3. **RLDS-Compatible Episode Logging (Future Hardware / Next Robots)**:
-   - When recording real MicroDuck camera + joint + command trajectories (or building a follow-on arm/quadruped from **MuJoCo Menagerie** + **`reaf-sim`**), store episodes in RLDS / LeRobot format so data is directly usable for downstream VLA fine-tuning.
+### Implemented DeepMind Stack Additions
+1. **Gemini Robotics ER 2 Visual Director (`src/margot_duck/companion/gemini_er.py`)**:
+   - Uses `gemini-robotics-er-2-preview` (and exposes `gemini-robotics-er-2-streaming-preview` for Live API voice and camera streaming) over the Google GenAI Interactions API with `previous_interaction_id` multi-step tool chaining.
+   - Maps open-vocabulary spatial points (`[y, x]` normalized `0..1000`) to clamped 4-DOF head look-at poses (`HEAD_CMD_FULL_RANGES`) and bounded approach twist (`clamp_twist` + VL53L5CX cliff guard).
+   - Wired into `CompanionAgent`, Hub API (`POST /api/companion/er2/config`, `POST /api/companion/er2/point`), and CLI: `uv run margot companion er2-point <image> --prompt "red ball" --approach`.
+2. **Automated Rollout Video QA (`src/margot_duck/deployment/video_judge.py`)**:
+   - Evaluates rollout MP4s (`media/preview.mp4`) or contact sheets with `gemini-robotics-er-2-preview` moment finding (`completion_time_seconds`), 5-bracket progress classification (`0-20` through `80-100`), and reward-hacking detection.
+   - Conservatively fuses visual verdicts with BAM M6 `eval_report.json` so reward-hacking suspicion or visual `FAIL` always downgrades a passing physics report.
+   - CLI: `uv run margot eval-video policies/custom/bow-colab --save`.
+3. **RLDS / Open X-Embodiment Episode Logger (`src/margot_duck/data/rlds_logger.py`)**:
+   - Records 50 Hz MicroDuck trajectories with standard RLDS step flags (`is_first`, `is_last`, `is_terminal`, `reward`, `discount`), unpacked 61D observation fields, 14D actions, optional RGB images and 8x8 ToF grids, and `dataset_info.json`.
+   - Zero mandatory TensorFlow dependency (compressed `.npz` + `.json` storage with optional `export_episode_to_tfrecord()` helper) and strict invariant validation (`validate_rlds_episode()`).
+   - CLI: `uv run margot record-rlds policies/custom/velstand-colab --out datasets/rlds --episodes 2 --instruction "walk forward smoothly"`.
 
 ## 3. Gemini Robotics ER 2 Operational Notes
 - **Restricted API key mandatory**: Unrestricted Gemini API keys return `403 Forbidden`; restrict keys in Google AI Studio.

@@ -679,6 +679,109 @@ def companion_pull_detectors(
         console.print(f"[green]Downloaded[/green] {key} -> {path}")
 
 
+@companion_app.command("er2-point")
+def companion_er2_point(
+    image: Path = typer.Argument(..., help="Path to a JPEG or PNG camera frame"),
+    prompt: str = typer.Option(..., "--prompt", "-p", help="Target object description to point at"),
+    approach: bool = typer.Option(False, "--approach/--look-only", help="Compute safe approach twist as well as head look-at"),
+    model: str = typer.Option("gemini-robotics-er-2-preview", "--model", help="Gemini Robotics ER 2 model ID"),
+) -> None:
+    """Run Gemini Robotics ER 2 spatial pointing on an image and print the clamped MicroDuck directive."""
+    from margot_duck.companion.gemini_er import GeminiER2Director, GeminiER2Error
+    from margot_duck.companion.state import PerceptionFrame
+
+    if not image.exists():
+        console.print(f"[red]Image not found:[/red] {image}")
+        raise typer.Exit(code=1)
+    mime = "image/png" if image.suffix.lower() == ".png" else "image/jpeg"
+    director = GeminiER2Director(model=model)
+    try:
+        points, directive = director.point_and_direct(
+            image.read_bytes(),
+            prompt,
+            PerceptionFrame(),
+            approach=approach,
+            mime_type=mime,
+        )
+    except GeminiER2Error as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    console.print_json(
+        json.dumps({"points": [p.to_dict() for p in points], "directive": directive.to_dict()})
+    )
+
+
+@app.command("eval-video")
+def eval_video_cmd(
+    target: Path = typer.Argument(..., help="Bundle directory, render directory, or rollout MP4/PNG"),
+    task: str | None = typer.Option(None, "--task", "-t", help="Explicit task description for visual QA"),
+    model: str = typer.Option("gemini-robotics-er-2-preview", "--model", help="Gemini Robotics ER 2 model ID"),
+    save: bool = typer.Option(False, "--save", help="Write video_qa_report.json beside the rollout"),
+) -> None:
+    """Run Gemini Robotics ER 2 automated rollout video QA and combine with BAM M6 eval_report.json."""
+    from margot_duck.companion.gemini_er import GeminiER2Error
+    from margot_duck.deployment.video_judge import judge_rollout_video
+
+    try:
+        report = judge_rollout_video(
+            target,
+            task_description=task,
+            model=model,
+            save_report=save,
+        )
+    except (FileNotFoundError, GeminiER2Error) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    color = {"PASS": "green", "WARN": "yellow", "FAIL": "red"}[report.combined_verdict]
+    console.print(
+        f"[bold {color}]Combined Verdict: {report.combined_verdict}[/bold {color}] "
+        f"(visual={report.visual_verdict}, physics={report.physics_verdict or 'N/A'}, "
+        f"progress={report.progress_level}, completion_s={report.completion_time_seconds}, "
+        f"reward_hacking={report.reward_hacking_suspected})"
+    )
+    console.print(report.summary)
+    if report.combined_verdict == "FAIL":
+        raise typer.Exit(code=1)
+
+
+@app.command("record-rlds")
+def record_rlds_cmd(
+    policy: Path = typer.Argument(..., help="Path to 61D->14D .onnx policy or bundle directory"),
+    out: Path = typer.Option(Path("datasets/rlds"), "--out", "-o", help="Output RLDS dataset directory"),
+    episodes: int = typer.Option(1, "--episodes", "-n", help="Number of episodes to record"),
+    duration: float = typer.Option(3.0, "--duration", "-d", help="Episode duration in seconds"),
+    instruction: str = typer.Option(
+        "walk forward smoothly", "--instruction", "-i", help="Language instruction stored on every step"
+    ),
+    vx: float = typer.Option(0.20, "--vx", help="Commanded forward velocity (m/s)"),
+    vy: float = typer.Option(0.0, "--vy", help="Commanded lateral velocity (m/s)"),
+    vyaw: float = typer.Option(0.0, "--vyaw", help="Commanded yaw rate (rad/s)"),
+    backlash: bool = typer.Option(True, "--backlash/--no-backlash", help="Enable +/-1 deg gear backlash"),
+    rgb: bool = typer.Option(False, "--rgb/--no-rgb", help="Also render offscreen RGB frames into RLDS"),
+    seed: int = typer.Option(42, "--seed", help="Initial episode RNG seed"),
+) -> None:
+    """Record 50 Hz MuJoCo BAM M6 rollouts into an Open X-Embodiment / RLDS dataset."""
+    from margot_duck.data.rlds_logger import record_policy_rlds, validate_rlds_episode
+
+    saved = record_policy_rlds(
+        policy,
+        out,
+        episodes=episodes,
+        duration_s=duration,
+        instruction=instruction,
+        twist_cmd=(vx, vy, vyaw),
+        backlash=backlash,
+        render_rgb=rgb,
+        seed=seed,
+    )
+    for ep_path in saved:
+        issues = validate_rlds_episode(ep_path)
+        status = "[green]VALID[/green]" if not issues else f"[red]INVALID ({'; '.join(issues)})[/red]"
+        console.print(f"Recorded {ep_path} | {status}")
+    console.print(f"[cyan]Dataset manifest[/cyan] -> {out / 'dataset_info.json'}")
+
+
 @app.command("publish-fleet")
 def publish_fleet_cmd(
     hf_user: str = typer.Option("radfordben", "--hf-user", help="Hugging Face username or org"),

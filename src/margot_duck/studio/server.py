@@ -154,6 +154,20 @@ class CompanionLlmPayload(BaseModel):
     enabled: bool | None = None
 
 
+class CompanionEr2ConfigPayload(BaseModel):
+    api_key: str | None = None
+    model: str | None = None
+    streaming_model: str | None = None
+    enabled: bool | None = None
+
+
+class CompanionEr2PointPayload(BaseModel):
+    prompt: str
+    approach: bool = False
+    image_base64: str | None = None
+    mime_type: str = "image/jpeg"
+
+
 class HardwareRehearsePayload(BaseModel):
     host: str = "microduck.local"
     hf_user: str = "<hf-user>"
@@ -1156,6 +1170,55 @@ def create_app(initial_policy: Path | None = None, backlash: bool = False) -> Fa
             model=req.model,
             enabled=req.enabled,
         )
+
+    @app.post("/api/companion/er2/config")
+    def api_companion_er2_config(req: CompanionEr2ConfigPayload) -> dict[str, Any]:
+        return get_engine().companion.configure_gemini_er2(
+            api_key=req.api_key,
+            model=req.model,
+            streaming_model=req.streaming_model,
+            enabled=req.enabled,
+        )
+
+    @app.post("/api/companion/er2/point")
+    def api_companion_er2_point(req: CompanionEr2PointPayload) -> dict[str, Any]:
+        import base64
+
+        from margot_duck.companion.gemini_er import GeminiER2Error
+
+        eng = get_engine()
+        if req.image_base64:
+            try:
+                image_bytes = base64.b64decode(req.image_base64)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid base64 image: {exc}") from exc
+            mime = req.mime_type
+        else:
+            try:
+                image_bytes = eng.render_mujoco_jpeg(width=512, height=384)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Camera frame unavailable and no image_base64 provided: {exc}",
+                ) from exc
+            mime = "image/jpeg"
+
+        try:
+            points, directive = eng.companion.point_visual_target(
+                image_bytes,
+                req.prompt,
+                eng.current_perception(),
+                approach=req.approach,
+                mime_type=mime,
+            )
+        except GeminiER2Error as exc:
+            status = exc.status_code if exc.status_code in (400, 401, 403, 429) else 502
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        return {
+            "points": points,
+            "directive": directive.to_dict(),
+            "state": eng.companion.state_dict(),
+        }
 
     @app.get("/api/companion/quack.wav")
     def api_companion_quack(style: str = "happy", variant: int = 0) -> Response:

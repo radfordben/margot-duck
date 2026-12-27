@@ -353,10 +353,67 @@ class CompanionAgent:
             )
             return self.state_dict_unlocked()
 
+    def configure_gemini_er2(
+        self,
+        *,
+        api_key: str | None = None,
+        model: str | None = None,
+        streaming_model: str | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        from margot_duck.companion.gemini_er import GeminiER2Director
+
+        with self._lock:
+            if not isinstance(self.director, GeminiER2Director):
+                fallback = (
+                    self.director
+                    if isinstance(self.director, RuleBasedDirector)
+                    else getattr(self.director, "fallback", None) or RuleBasedDirector()
+                )
+                self.director = GeminiER2Director(fallback=fallback)
+            self.director.configure(
+                api_key=api_key,
+                model=model,
+                streaming_model=streaming_model,
+                enabled=enabled,
+            )
+            return self.state_dict_unlocked()
+
+    def point_visual_target(
+        self,
+        image_bytes: bytes,
+        target_prompt: str,
+        perception: PerceptionFrame,
+        *,
+        approach: bool = False,
+        mime_type: str = "image/jpeg",
+    ) -> tuple[list[dict[str, Any]], CompanionDirective]:
+        from margot_duck.companion.gemini_er import GeminiER2Director
+
+        with self._lock:
+            er_director = (
+                self.director
+                if isinstance(self.director, GeminiER2Director)
+                else GeminiER2Director(fallback=RuleBasedDirector())
+            )
+            points, directive = er_director.point_and_direct(
+                image_bytes,
+                target_prompt,
+                perception,
+                approach=approach,
+                mime_type=mime_type,
+            )
+            self.vitals.interactions_count += 1
+            self.vitals.last_interaction_ts = time.time()
+            self._apply_directive(directive, perception.sim_time)
+            self._record_decision(directive, user_text=f"[er2-point] {target_prompt}")
+            return [p.to_dict() for p in points], directive
+
     def state_dict_unlocked(self) -> dict[str, Any]:
+        cfg_fn = getattr(self.director, "config_summary", None)
         llm_cfg = (
-            self.director.config_summary()
-            if isinstance(self.director, LLMDirector)
+            cfg_fn()
+            if callable(cfg_fn)
             else {"enabled": False, "base_url": "", "model": "", "has_api_key": False, "is_local": False}
         )
         return {
